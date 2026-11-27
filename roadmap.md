@@ -9,3 +9,11 @@
 - [ ] Request filtered existing records and user exports after preview; keep import pending until supplied.
 - [ ] Securely request retained M-Pesa values and complete provider/callback verification before cutover.
 - [ ] Verify imported users, one real bar write/read flow, and private-data isolation after records and emails arrive.
+
+## Trust-first redesign
+- [ ] Preserve every current Kaunta capability while improving till speed, owner review, and legibility.
+- [ ] Move the offline outbox to IndexedDB, request persistent storage, fix sync races, and show pending-sale status.
+- [ ] Rebuild offline support with the guarded PWA workflow; self-host fonts and keep preview registration disabled.
+- [ ] Strengthen operator PIN/approval, shift cash-up, returns, audit, and M-Pesa reconciliation without weakening account security.
+- [ ] Simplify the counter and owner desk, add high-contrast light mode, and reduce distracting animation and navigation.
+- [ ] Keep provider-dependent messaging and live M-Pesa verification pending until credentials and provider choices are available.

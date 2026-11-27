@@ -28,3 +28,7 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Application architecture
+- Use TanStack Start server functions for app-internal calls and narrowly granted database functions for atomic multi-table writes; keep Cloud Auth identities, profiles, and roles separate so each write can verify the signed-in user and bar membership.
+- Keep offline sales in a device-side outbox scoped to the signed-in user and bar, replaying stable operation IDs so unreliable connections do not lose or duplicate sales.

@@ -1,23 +1,177 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { ArrowRight, BarChart3, Check, CloudOff, PackageCheck, ReceiptText, ShieldCheck, Users } from "lucide-react";
+import { supabase } from "@/integrations/supabase/client";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { PLAN_PRICES_CENTS, formatKes } from "@/lib/kaunta.rules";
 
-// The home route ships no og:image, so serve-time hosting can inject the
-// project's social preview (explicit og:image or latest screenshot).
 export const Route = createFileRoute("/")({
-  component: Index,
+  head: () => ({
+    meta: [
+      { title: "Kaunta — Sales, stock, and debt for your bar" },
+      { name: "description", content: "Record every sale, track stock and customer debt, and keep the bar ledger moving when the connection drops." },
+      { property: "og:title", content: "Kaunta — Sales, stock, and debt for your bar" },
+      { property: "og:description", content: "A dependable bar ledger for sales, stock, debt, and shifts." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
+    ],
+  }),
+  component: HomePage,
 });
 
-// IMPORTANT: Replace this placeholder. See ./README.md for routing conventions.
-function Index() {
+type InstallPromptEvent = Event & {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+};
+
+function HomePage() {
+  const navigate = useNavigate();
+  const [mode, setMode] = useState<"signup" | "login">("signup");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [plan, setPlan] = useState<"small" | "club">("small");
+  const [payMode, setPayMode] = useState<"manual" | "stk">("manual");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [messageKind, setMessageKind] = useState<"error" | "success">("error");
+  const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void supabase.auth.getSession().then(({ data }) => {
+      if (active && data.session) void navigate({ to: "/app" });
+    });
+    return () => { active = false; };
+  }, [navigate]);
+
+  useEffect(() => {
+    const handleInstall = (event: Event) => {
+      event.preventDefault();
+      setInstallPrompt(event as InstallPromptEvent);
+    };
+    window.addEventListener("beforeinstallprompt", handleInstall);
+    return () => window.removeEventListener("beforeinstallprompt", handleInstall);
+  }, []);
+
+  async function installApp() {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    await installPrompt.userChoice;
+    setInstallPrompt(null);
+  }
+
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setMessage("");
+    try {
+      if (mode === "signup") {
+        const { data, error } = await supabase.auth.signUp({
+          email: email.trim(),
+          password,
+          options: {
+            data: { full_name: name.trim() },
+            emailRedirectTo: `${window.location.origin}/app`,
+          },
+        });
+        if (error) throw error;
+        if (data.session) {
+          await navigate({ to: "/app" });
+          return;
+        }
+        setMessageKind("success");
+        setMessage("Check your email to verify your account, then return here to sign in.");
+      } else {
+        const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+        if (error) throw error;
+        await navigate({ to: "/app" });
+      }
+    } catch (error) {
+      setMessageKind("error");
+      setMessage(error instanceof Error ? error.message : "We could not complete that request.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function sendReset() {
+    if (!email.trim()) {
+      setMessageKind("error");
+      setMessage("Enter your email address first.");
+      return;
+    }
+    setBusy(true);
+    setMessage("");
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: `${window.location.origin}/reset-password`,
+    });
+    setBusy(false);
+    setMessageKind(error ? "error" : "success");
+    setMessage(error?.message ?? "If an account exists for that email, a reset link is on its way.");
+  }
+
   return (
-    <div
-      className="flex min-h-screen items-center justify-center"
-      style={{ backgroundColor: "#fcfbf8" }}
-    >
-      <img
-        data-lovable-blank-page-placeholder="REMOVE_THIS"
-        src="https://cdn.gpteng.co/blank-app-v1.svg"
-        alt="Your app will live here!"
-      />
-    </div>
+    <main className="page-shell">
+      <header className="public-topbar">
+        <div className="brand-lockup">
+          <span className="brand-stamp"><BarChart3 size={21} strokeWidth={2.2} /></span>
+          <span><span className="brand-name">Kaunta</span><span className="brand-caption">The bar ledger</span></span>
+        </div>
+        <div className="button-row"><span className="status-chip"><ShieldCheck size={14} /> Private by bar</span>{installPrompt && <Button variant="outline" size="sm" onClick={installApp}>Install Kaunta</Button>}</div>
+      </header>
+
+      <div className="public-grid">
+        <section className="public-copy">
+          <p className="eyebrow">A ledger built for the counter</p>
+          <h1 className="display-title">Every sale. Every shift. Accounted for.</h1>
+          <p className="lead-copy">Keep cash, M-Pesa, customer debt, and stock in one clear place. Your team can keep serving; you can see what happened from anywhere.</p>
+          <div className="feature-list" aria-label="Kaunta ledger areas">
+            <div className="feature-line"><Check size={16} /><span>Cash, M-Pesa, debt, and owner takes</span></div>
+            <div className="feature-line"><PackageCheck size={16} /><span>Bottles, portions, goods, and stock counts</span></div>
+            <div className="feature-line"><Users size={16} /><span>Staff shifts and a named audit trail</span></div>
+            <div className="feature-line"><CloudOff size={16} /><span>Queued sales when the connection drops</span></div>
+            <div className="feature-line"><ReceiptText size={16} /><span>Daily totals and a seven-day view</span></div>
+            <div className="feature-line"><ShieldCheck size={16} /><span>One bar’s records stay with its team</span></div>
+          </div>
+          <div className="section-block">
+            <div className="section-head"><h2>Simple monthly plans</h2><p>No card needed to start</p></div>
+            <div className="two-up">
+              <div><p className="metric-label">Small bar</p><p className="price-highlight">{formatKes(PLAN_PRICES_CENTS.small / 100)}<span className="metric-note"> / month</span></p></div>
+              <div><p className="metric-label">Club</p><p className="price-highlight">{formatKes(PLAN_PRICES_CENTS.club / 100)}<span className="metric-note"> / month</span></p></div>
+            </div>
+            <p className="field-help">Start with a 7-day trial. Pay by M-Pesa after the trial.</p>
+          </div>
+        </section>
+
+        <section className="form-panel" aria-labelledby="account-title">
+          <h2 id="account-title">{mode === "signup" ? "Start your bar account" : "Welcome back"}</h2>
+          <p>{mode === "signup" ? "Create your owner login. You can set up the bar after verifying your email." : "Sign in to your bar ledger."}</p>
+          <div className="form-fields">
+            <div className="form-switch" aria-label="Account action">
+              <button type="button" aria-pressed={mode === "signup"} onClick={() => { setMode("signup"); setMessage(""); }}>Create account</button>
+              <button type="button" aria-pressed={mode === "login"} onClick={() => { setMode("login"); setMessage(""); }}>Log in</button>
+            </div>
+            <form className="form-fields" onSubmit={submit}>
+              {mode === "signup" && <div className="form-field"><label htmlFor="full-name">Your name</label><Input id="full-name" autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} required maxLength={60} /></div>}
+              <div className="form-field"><label htmlFor="email">Email</label><Input id="email" type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required /></div>
+              <div className="form-field"><label htmlFor="password">Password</label><Input id="password" type="password" autoComplete={mode === "signup" ? "new-password" : "current-password"} value={password} onChange={(event) => setPassword(event.target.value)} required minLength={6} /></div>
+              {mode === "signup" && <>
+                <div className="form-field"><label>Plan</label><Select value={plan} onValueChange={(value) => setPlan(value as "small" | "club")}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="small">Small bar · KES 999/month</SelectItem><SelectItem value="club">Club · KES 1,999/month</SelectItem></SelectContent></Select></div>
+                <div className="form-field"><label>Payment preference</label><Select value={payMode} onValueChange={(value) => setPayMode(value as "manual" | "stk")}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="manual">Pay Bill + code</SelectItem><SelectItem value="stk">M-Pesa prompt</SelectItem></SelectContent></Select></div>
+              </>}
+              {message && <div className={`inline-message${messageKind === "success" ? " success" : ""}`} role="status">{message}</div>}
+              <Button className="w-full" size="lg" disabled={busy} type="submit">{busy ? "Please wait…" : mode === "signup" ? "Create account" : "Log in"}<ArrowRight size={16} /></Button>
+            </form>
+            {mode === "login" && <Button variant="link" className="w-fit px-0" type="button" disabled={busy} onClick={sendReset}>Forgot your password?</Button>}
+            <p className="field-help">By continuing, you agree to use this account for your bar and its staff.</p>
+          </div>
+        </section>
+      </div>
+
+      <footer className="public-footnote"><span>Made for the real pace of a bar.</span><span>Cash · M-Pesa · Deni</span></footer>
+    </main>
   );
 }

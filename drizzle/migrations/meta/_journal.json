@@ -1,0 +1,76 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1795816627877,
+      "tag": "0000_create_kaunta_cloud_schema",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795816693855,
+      "tag": "0001_secure_kaunta_cloud_access",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795816828749,
+      "tag": "0002_add_kaunta_atomic_workflows",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795817074351,
+      "tag": "0003_preserve_kaunta_shift_and_stock_actions",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795817651771,
+      "tag": "0004_lock_kaunta_writes_behind_validated_actions",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1795817708283,
+      "tag": "0005_link_legacy_staff_by_phone_and_code",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795817766575,
+      "tag": "0006_restrict_kaunta_private_functions",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795817792035,
+      "tag": "0007_scope_kaunta_role_checks",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795817927183,
+      "tag": "0008_restore_kaunta_barrel_stock_controls",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1795818113627,
+      "tag": "0009_sync_keg_barrels_after_stocktake",
+      "breakpoints": true
+    }
+  ]
+}

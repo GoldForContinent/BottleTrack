@@ -10,33 +10,146 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
+import { Route as HealthRouteImport } from './routes/health'
+import { Route as ResetPasswordRouteImport } from './routes/reset-password'
+import { Route as AuthenticatedAdminRouteImport } from './routes/_authenticated/admin'
+import { Route as AuthenticatedAppRouteImport } from './routes/_authenticated/app'
+import { Route as AuthenticatedOwnerRouteImport } from './routes/_authenticated/owner'
+import { Route as ApiAnnouncementsRouteImport } from './routes/api/announcements'
+import { Route as ApiPublicAnnouncementsRouteImport } from './routes/api/public/announcements'
+import { Route as ApiPublicPayCallbackRouteImport } from './routes/api/public/pay/callback'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AuthenticatedRouteRoute = AuthenticatedRouteRouteImport.update({
+  id: '/_authenticated',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const HealthRoute = HealthRouteImport.update({
+  id: '/health',
+  path: '/health',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ResetPasswordRoute = ResetPasswordRouteImport.update({
+  id: '/reset-password',
+  path: '/reset-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AuthenticatedAdminRoute = AuthenticatedAdminRouteImport.update({
+  id: '/admin',
+  path: '/admin',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedAppRoute = AuthenticatedAppRouteImport.update({
+  id: '/app',
+  path: '/app',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const AuthenticatedOwnerRoute = AuthenticatedOwnerRouteImport.update({
+  id: '/owner',
+  path: '/owner',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
+const ApiAnnouncementsRoute = ApiAnnouncementsRouteImport.update({
+  id: '/api/announcements',
+  path: '/api/announcements',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPublicAnnouncementsRoute = ApiPublicAnnouncementsRouteImport.update({
+  id: '/api/public/announcements',
+  path: '/api/public/announcements',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPublicPayCallbackRoute = ApiPublicPayCallbackRouteImport.update({
+  id: '/api/public/pay/callback',
+  path: '/api/public/pay/callback',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/health': typeof HealthRoute
+  '/reset-password': typeof ResetPasswordRoute
+  '/admin': typeof AuthenticatedAdminRoute
+  '/app': typeof AuthenticatedAppRoute
+  '/owner': typeof AuthenticatedOwnerRoute
+  '/api/announcements': typeof ApiAnnouncementsRoute
+  '/api/public/announcements': typeof ApiPublicAnnouncementsRoute
+  '/api/public/pay/callback': typeof ApiPublicPayCallbackRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/health': typeof HealthRoute
+  '/reset-password': typeof ResetPasswordRoute
+  '/admin': typeof AuthenticatedAdminRoute
+  '/app': typeof AuthenticatedAppRoute
+  '/owner': typeof AuthenticatedOwnerRoute
+  '/api/announcements': typeof ApiAnnouncementsRoute
+  '/api/public/announcements': typeof ApiPublicAnnouncementsRoute
+  '/api/public/pay/callback': typeof ApiPublicPayCallbackRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
+  '/health': typeof HealthRoute
+  '/reset-password': typeof ResetPasswordRoute
+  '/_authenticated/admin': typeof AuthenticatedAdminRoute
+  '/_authenticated/app': typeof AuthenticatedAppRoute
+  '/_authenticated/owner': typeof AuthenticatedOwnerRoute
+  '/api/announcements': typeof ApiAnnouncementsRoute
+  '/api/public/announcements': typeof ApiPublicAnnouncementsRoute
+  '/api/public/pay/callback': typeof ApiPublicPayCallbackRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/'
+  fullPaths:
+    | '/'
+    | '/health'
+    | '/reset-password'
+    | '/admin'
+    | '/app'
+    | '/owner'
+    | '/api/announcements'
+    | '/api/public/announcements'
+    | '/api/public/pay/callback'
   fileRoutesByTo: FileRoutesByTo
-  to: '/'
-  id: '__root__' | '/'
+  to:
+    | '/'
+    | '/health'
+    | '/reset-password'
+    | '/admin'
+    | '/app'
+    | '/owner'
+    | '/api/announcements'
+    | '/api/public/announcements'
+    | '/api/public/pay/callback'
+  id:
+    | '__root__'
+    | '/'
+    | '/_authenticated'
+    | '/health'
+    | '/reset-password'
+    | '/_authenticated/admin'
+    | '/_authenticated/app'
+    | '/_authenticated/owner'
+    | '/api/announcements'
+    | '/api/public/announcements'
+    | '/api/public/pay/callback'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
+  HealthRoute: typeof HealthRoute
+  ResetPasswordRoute: typeof ResetPasswordRoute
+  ApiAnnouncementsRoute: typeof ApiAnnouncementsRoute
+  ApiPublicAnnouncementsRoute: typeof ApiPublicAnnouncementsRoute
+  ApiPublicPayCallbackRoute: typeof ApiPublicPayCallbackRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -48,11 +161,95 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_authenticated': {
+      id: '/_authenticated'
+      path: ''
+      fullPath: '/'
+      preLoaderRoute: typeof AuthenticatedRouteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/health': {
+      id: '/health'
+      path: '/health'
+      fullPath: '/health'
+      preLoaderRoute: typeof HealthRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/reset-password': {
+      id: '/reset-password'
+      path: '/reset-password'
+      fullPath: '/reset-password'
+      preLoaderRoute: typeof ResetPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/_authenticated/admin': {
+      id: '/_authenticated/admin'
+      path: '/admin'
+      fullPath: '/admin'
+      preLoaderRoute: typeof AuthenticatedAdminRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/app': {
+      id: '/_authenticated/app'
+      path: '/app'
+      fullPath: '/app'
+      preLoaderRoute: typeof AuthenticatedAppRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/owner': {
+      id: '/_authenticated/owner'
+      path: '/owner'
+      fullPath: '/owner'
+      preLoaderRoute: typeof AuthenticatedOwnerRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/api/announcements': {
+      id: '/api/announcements'
+      path: '/api/announcements'
+      fullPath: '/api/announcements'
+      preLoaderRoute: typeof ApiAnnouncementsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/announcements': {
+      id: '/api/public/announcements'
+      path: '/api/public/announcements'
+      fullPath: '/api/public/announcements'
+      preLoaderRoute: typeof ApiPublicAnnouncementsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/pay/callback': {
+      id: '/api/public/pay/callback'
+      path: '/api/public/pay/callback'
+      fullPath: '/api/public/pay/callback'
+      preLoaderRoute: typeof ApiPublicPayCallbackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
+interface AuthenticatedRouteRouteChildren {
+  AuthenticatedAdminRoute: typeof AuthenticatedAdminRoute
+  AuthenticatedAppRoute: typeof AuthenticatedAppRoute
+  AuthenticatedOwnerRoute: typeof AuthenticatedOwnerRoute
+}
+
+const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
+  AuthenticatedAdminRoute: AuthenticatedAdminRoute,
+  AuthenticatedAppRoute: AuthenticatedAppRoute,
+  AuthenticatedOwnerRoute: AuthenticatedOwnerRoute,
+}
+
+const AuthenticatedRouteRouteWithChildren =
+  AuthenticatedRouteRoute._addFileChildren(AuthenticatedRouteRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
+  HealthRoute: HealthRoute,
+  ResetPasswordRoute: ResetPasswordRoute,
+  ApiAnnouncementsRoute: ApiAnnouncementsRoute,
+  ApiPublicAnnouncementsRoute: ApiPublicAnnouncementsRoute,
+  ApiPublicPayCallbackRoute: ApiPublicPayCallbackRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

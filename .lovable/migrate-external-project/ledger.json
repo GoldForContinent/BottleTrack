@@ -1,0 +1,97 @@
+{
+  "source": "code-archive",
+  "archive": "k2zip.zip",
+  "capabilities": [
+    {
+      "capability": "application code and routes",
+      "source": "Cloudflare Worker API with static Kaunta landing, counter, owner, and systems-admin pages",
+      "outcome": "Recreate the active app in TanStack Start and move app-internal work to Lovable Cloud-backed server functions.",
+      "status": "in_progress",
+      "next_action": "Core screens, public endpoints, callback handler, and offline behavior are in the preview; verify real account and stock flows when records and test users are available."
+    },
+    {
+      "capability": "database schema",
+      "source": "Cloudflare D1 migrations with bars, subscriptions, payments, users, sessions, changes, drinks, sales, debts, regs, bar_meta, announcements, shifts, restocks, stocktakes, and waste",
+      "outcome": "Recreate the business schema in Lovable Cloud; replace source session storage with Cloud Auth and keep app roles separate from profiles.",
+      "status": "verified",
+      "next_action": null
+    },
+    {
+      "capability": "existing application records",
+      "source": "D1 application database; no sanitized records export was attached, and local Wrangler state is excluded from imports",
+      "outcome": "Import filtered records in dependency order after receiving CSV or JSON exports; build the app and schema without old records meanwhile.",
+      "status": "pending",
+      "next_action": "The preview has no imported records. Request CSV or JSON exports of the D1 application tables and users, including original IDs and emails, then sanitize before import."
+    },
+    {
+      "capability": "authentication identities",
+      "source": "Custom email/password PBKDF2 accounts and bearer sessions; owner and staff accounts are linked to bars",
+      "outcome": "Move sign-in to Lovable Cloud Auth; preserve source IDs, identities, names, phone numbers, roles, memberships, and ownership through a verified mapping when exports are supplied.",
+      "status": "pending",
+      "next_action": "Import the source user identities and verify first-login email/password setup after the user export arrives."
+    },
+    {
+      "capability": "authorization",
+      "source": "owner, staff, and systems-admin role checks on bar and operator APIs",
+      "outcome": "Recreate the same access boundaries with server-validated Cloud Auth and a protected role table; keep bar data isolated by membership.",
+      "status": "in_progress",
+      "next_action": "Verify owner, staff, and admin boundaries with imported identities and business records."
+    },
+    {
+      "capability": "uploaded file bytes",
+      "source": "Source archive includes app icon and maskable icon assets; no customer-uploaded documents or media were detected",
+      "outcome": "Preserve the included brand assets; no user-uploaded file transfer is currently identified.",
+      "status": "verified",
+      "next_action": null
+    },
+    {
+      "capability": "external payment provider",
+      "source": "Safaricom M-Pesa Daraja STK Push plus manual Pay Bill and code confirmation",
+      "outcome": "Preserve both payment modes and the existing provider; do not replace the account or credentials.",
+      "status": "pending",
+      "next_action": "Both payment modes and the callback handler are preserved; request Daraja values through the secure secret form before live verification."
+    },
+    {
+      "capability": "public endpoints",
+      "source": "GET /health, GET /api/announcements, and POST /api/pay/callback",
+      "outcome": "Preserve public health, announcement, and payment-callback behavior; verify callers inside each public handler.",
+      "status": "in_progress",
+      "next_action": "Verify public health and announcement responses; the payment callback still needs live provider verification."
+    },
+    {
+      "capability": "payment callback and webhook",
+      "source": "POST /api/pay/callback receives Daraja STK results; the configured source callback points at the original Worker host",
+      "outcome": "Retain the callback contract and idempotent reconciliation; keep the old caller and endpoint active until the new callback URL is verified and cutover is approved.",
+      "status": "pending",
+      "next_action": "Verify the new callback with the retained M-Pesa credentials before changing the provider target."
+    },
+    {
+      "capability": "scheduled jobs",
+      "source": "No cron or scheduled handlers detected; trial, grace, and subscription state are derived from timestamps",
+      "outcome": "No scheduled work to migrate; preserve time-derived subscription behavior.",
+      "status": "verified",
+      "next_action": null
+    },
+    {
+      "capability": "secrets and configuration",
+      "source": "M-Pesa variable names are documented in wrangler.toml; provider credentials are absent from the archive, and a source callback URL is configured",
+      "outcome": "Keep the M-Pesa integration; request the existing provider values through secure project secrets only when live verification is ready.",
+      "status": "pending",
+      "next_action": "Before live testing, collect MPESA_ENV, MPESA_CONSUMER_KEY, MPESA_CONSUMER_SECRET, MPESA_PASSPHRASE, MPESA_TILL, and the callback URL through the secure secret form."
+    },
+    {
+      "capability": "cutover",
+      "source": "The original app is served as static files and the API is at the kaunta-api Worker host",
+      "outcome": "Keep the old app and external payment caller intact until the Lovable preview, records, auth, and M-Pesa callback are verified.",
+      "status": "pending",
+      "next_action": "Agree on the production cutover only after the remaining provider and data checks pass."
+    },
+    {
+      "capability": "verification",
+      "source": "No source data export or provider credentials were attached",
+      "outcome": "Verify the app build, core account and bar flows, data writes/reads, private-data isolation, and payment paths as far as supplied records and credentials permit.",
+      "status": "pending",
+      "next_action": "Run end-to-end checks; keep identity import and live M-Pesa verification pending until their required exports and secure values are available."
+    }
+  ]
+}

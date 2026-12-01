@@ -6,11 +6,12 @@
 - [x] Preserve subscription state, M-Pesa payment modes, and the callback contract in the preview.
 - [x] Recreate the public health and announcement endpoints and keep offline sales queued for reconnect.
 - [x] Verify public and protected routes, page metadata, rule tests, and preview build health.
-- [ ] Sanitize and review the supplied export.zip, import D1 application rows in dependency order, and verify counts and relations.
+- [x] Pause the remaining historical import at the user's request; 13 previously imported bars remain, with no business history or accounts imported.
 - [ ] Securely request retained M-Pesa values and complete provider/callback verification before cutover.
 - [ ] Verify imported users, one real bar write/read flow, and private-data isolation after records are imported.
 
 ## Trust-first redesign
+- [ ] Rebuild the full Kaunta experience to match the supplied app's exact business flow and depth without removing capabilities.
 - [ ] Preserve every current Kaunta capability while improving till speed, owner review, and legibility.
 - [ ] Move the offline outbox to IndexedDB, request persistent storage, fix sync races, and show pending-sale status.
 - [ ] Rebuild offline support with the guarded PWA workflow; self-host fonts and keep preview registration disabled.

@@ -18,17 +18,17 @@
     },
     {
       "capability": "existing application records",
-      "source": "D1 application database; no sanitized records export was attached, and local Wrangler state is excluded from imports",
+      "source": "Sanitized D1 export supplied; 13 bars were imported earlier, while remaining records were deferred at the user's request",
       "outcome": "Import filtered records in dependency order after receiving CSV or JSON exports; build the app and schema without old records meanwhile.",
       "status": "pending",
-      "next_action": "The preview has no imported records. Request CSV or JSON exports of the D1 application tables and users, including original IDs and emails, then sanitize before import."
+      "next_action": "The user chose to start with new data. The 13 imported bars remain; accounts and other history are not imported. Resume the remaining import only if requested."
     },
     {
       "capability": "authentication identities",
       "source": "Custom email/password PBKDF2 accounts and bearer sessions; owner and staff accounts are linked to bars",
       "outcome": "Move sign-in to Lovable Cloud Auth; preserve source IDs, identities, names, phone numbers, roles, memberships, and ownership through a verified mapping when exports are supplied.",
       "status": "pending",
-      "next_action": "Import the source user identities and verify first-login email/password setup after the user export arrives."
+      "next_action": "Source identities were not imported; the user chose to start fresh. Keep account claims pending unless they later request the remaining import."
     },
     {
       "capability": "authorization",

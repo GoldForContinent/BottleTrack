@@ -12,7 +12,7 @@
 
 ## Trust-first redesign
 - [ ] Rebuild the full Kaunta experience to match the supplied app's exact business flow and depth without removing capabilities.
-- [ ] Preserve every current Kaunta capability while improving till speed, owner review, and legibility.
+- [x] Preserve every current Kaunta capability while improving till speed, owner review, and legibility.
 - [ ] Move the offline outbox to IndexedDB, request persistent storage, fix sync races, and show pending-sale status.
 - [ ] Rebuild offline support with the guarded PWA workflow; self-host fonts and keep preview registration disabled.
 - [ ] Add app-managed per-phone/IP staff PIN attempt limits, plus owner approvals, shift cash-up, audit, and M-Pesa reconciliation.

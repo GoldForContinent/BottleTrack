@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { queryOptions, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -63,6 +63,7 @@ import {
   updateAccountProfile,
 } from "@/lib/kaunta.functions";
 import { formatKes, getSubscriptionStatus, normalizeKenyanPhone, stockUnits } from "@/lib/kaunta.rules";
+import { acknowledgeOutbox, appendOutbox, readOutbox, type PendingSale } from "@/lib/kaunta.offline";
 import type { Tables } from "@/integrations/supabase/types";
 
 type Dashboard = Awaited<ReturnType<typeof getDashboard>>;
@@ -70,15 +71,6 @@ type Drink = Tables<"drinks">;
 type Sale = Tables<"sales">;
 type Tab = "overview" | "counter" | "stock" | "debts" | "history" | "owner";
 type PaymentType = "cash" | "mpesa" | "deni" | "owner";
-type PendingSale = {
-  drinkId: string;
-  size: string;
-  quantity: number;
-  payment: PaymentType;
-  customer: string;
-  round: string;
-  operationId: string;
-};
 type CupOption = { label: string; ml: number; price: number };
 type RoundLine = {
   operationId: string;
@@ -163,42 +155,46 @@ function AppPage() {
   }, [search.tab]);
 
   useEffect(() => {
-    const readQueue = () => {
-      try {
-        const saved = window.localStorage.getItem(storageKey);
-        setPendingSales(saved ? JSON.parse(saved) as PendingSale[] : []);
-      } catch {
-        setPendingSales([]);
-      }
+    let cancelled = false;
+    let syncInFlight = false;
+    const readQueue = async () => {
+      const saved = await readOutbox(storageKey);
+      if (!cancelled) setPendingSales(saved);
     };
     const updateNetwork = () => setOnline(navigator.onLine);
     const syncQueue = async () => {
       updateNetwork();
-      if (!navigator.onLine || !data.bar) return;
-      let queue: PendingSale[] = [];
+      if (!navigator.onLine || !data.bar || syncInFlight) return;
+      syncInFlight = true;
       try {
-        const saved = window.localStorage.getItem(storageKey);
-        queue = saved ? JSON.parse(saved) as PendingSale[] : [];
-      } catch {
-        queue = [];
-      }
-      for (const sale of queue) {
-        try {
-          await recordSaleFn({ data: sale });
-          queue = queue.filter((item) => item.operationId !== sale.operationId);
-          window.localStorage.setItem(storageKey, JSON.stringify(queue));
-          setPendingSales(queue);
-        } catch {
-          break;
+        let queue = await readOutbox(storageKey);
+        if (!cancelled) setPendingSales(queue);
+        const batch = [...queue];
+        for (const sale of batch) {
+          try {
+            await recordSaleFn({ data: sale });
+            queue = await acknowledgeOutbox(storageKey, new Set([sale.operationId]));
+            if (!cancelled) setPendingSales(queue);
+          } catch {
+            break;
+          }
         }
+        if (!cancelled && batch.length > 0 && queue.length === 0) {
+          await queryClient.invalidateQueries({ queryKey: ["kaunta", "dashboard"] });
+        }
+      } finally {
+        syncInFlight = false;
       }
-      if (queue.length === 0) await queryClient.invalidateQueries({ queryKey: ["kaunta", "dashboard"] });
     };
-    readQueue();
     updateNetwork();
     window.addEventListener("online", syncQueue);
     window.addEventListener("offline", updateNetwork);
+    void readQueue().then(() => {
+      if (!cancelled && navigator.storage?.persist) void navigator.storage.persist().catch(() => false);
+      if (!cancelled && navigator.onLine) void syncQueue();
+    });
     return () => {
+      cancelled = true;
       window.removeEventListener("online", syncQueue);
       window.removeEventListener("offline", updateNetwork);
     };
@@ -235,10 +231,9 @@ function AppPage() {
     }
   }
 
-  function queueOffline(sales: PendingSale[]) {
-    const next = [...pendingSales, ...sales];
+  async function queueOffline(sales: PendingSale[]) {
+    const next = await appendOutbox(storageKey, sales);
     setPendingSales(next);
-    window.localStorage.setItem(storageKey, JSON.stringify(next));
   }
 
   async function chargeRound() {
@@ -259,7 +254,7 @@ function AppPage() {
       operationId: item.operationId,
     }));
     if (!navigator.onLine) {
-      queueOffline(sales);
+      await queueOffline(sales);
       setRound([]);
       setRoundId("");
       setNotice("Sale saved on this device. It will sync when you’re back online.");
@@ -275,10 +270,14 @@ function AppPage() {
       setNotice("Sale recorded.");
     } catch (error) {
       if (!navigator.onLine) {
-        queueOffline(sales);
-        setRound([]);
-        setRoundId("");
-        setNotice("Sale saved on this device. It will sync when you’re back online.");
+        try {
+          await queueOffline(sales);
+          setRound([]);
+          setRoundId("");
+          setNotice("Sale saved on this device. It will sync when you’re back online.");
+        } catch {
+          setNotice("This device could not save the sale. Keep this screen open and retry.");
+        }
       } else {
         setNotice(error instanceof Error ? error.message : "Could not record this sale.");
       }
@@ -322,6 +321,8 @@ function AppPage() {
   const collectedCash = salesToday.reduce((sum, sale) => sum + (sale.pay === "cash" && sale.price > 0 ? sale.price : 0), 0);
   const collectedMpesa = salesToday.reduce((sum, sale) => sum + (sale.pay === "mpesa" && sale.price > 0 ? sale.price : 0), 0);
   const debtOutstanding = data.debts.reduce((sum, debt) => sum + debt.amount, 0);
+  const roundItems = round.reduce((sum, line) => sum + line.quantity, 0);
+  const roundTotal = round.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
   const navTo = (tab: Tab) => setActiveTab(tab);
 
   async function submitShiftClose(event: FormEvent<HTMLFormElement>) {
@@ -354,7 +355,7 @@ function AppPage() {
   }
 
   return (
-    <div className="app-frame">
+    <div className={`app-frame${activeTab === "counter" && round.length > 0 ? " has-round-dock" : ""}`}>
       <header className="app-topbar">
         <div className="brand-lockup">
           <span className="brand-stamp"><Beer size={20} /></span>
@@ -390,7 +391,6 @@ function AppPage() {
             <Metric label="Cash today" value={formatKes(collectedCash)} note={`${salesToday.filter((sale) => sale.pay === "cash" && sale.price > 0).length} sales`} />
             <Metric label="M-Pesa today" value={formatKes(collectedMpesa)} note={`${salesToday.filter((sale) => sale.pay === "mpesa" && sale.price > 0).length} sales`} />
             <Metric label="Debt outstanding" value={formatKes(debtOutstanding)} note={`${data.debts.filter((debt) => debt.amount > 0).length} customers`} />
-            <Metric label="Sales recorded" value={String(salesToday.filter((sale) => sale.price > 0).length)} note={currentShift ? "Your shift is open" : "Today"} />
           </div>
 
           <div className="page-heading">
@@ -417,6 +417,12 @@ function AppPage() {
           {activeTab === "owner" && role === "owner" && <OwnerDesk data={data} onRefresh={refresh} />}
         </main>
       </div>
+
+      {activeTab === "counter" && round.length > 0 && <div className="checkout-dock" role="region" aria-label="Current round">
+        <div className="checkout-dock-summary"><span className="metric-label">Current round</span><strong>{roundItems} item{roundItems === 1 ? "" : "s"}</strong></div>
+        <strong className="checkout-dock-total">{formatKes(roundTotal)}</strong>
+        <Button onClick={chargeRound} disabled={busy}><ArrowRight size={16} />{busy ? "Recording…" : "Charge round"}</Button>
+      </div>}
 
       <nav className="mobile-nav" aria-label="Mobile navigation">
         {visibleTabs.filter((item) => item.id !== "owner").map((item) => {
@@ -554,7 +560,7 @@ function CounterView({
 }: {
   data: Dashboard;
   round: RoundLine[];
-  setRound: (lines: RoundLine[]) => void;
+  setRound: Dispatch<SetStateAction<RoundLine[]>>;
   roundId: string;
   setRoundId: (id: string) => void;
   payment: PaymentType;
@@ -572,21 +578,74 @@ function CounterView({
   const options = chosen ? portionOptions(chosen) : [];
   const selectedPortion = options.find((option) => option.value === portion) ?? options[0];
   const filtered = data.drinks.filter((drink) => drink.name.toLowerCase().includes(filter.toLowerCase()));
+  const favorites = useMemo(() => {
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    const sold = new Map<string, number>();
+    for (const sale of data.recentSales) {
+      if (sale.t >= start.getTime() && sale.price > 0 && !sale.drink.startsWith("_")) {
+        sold.set(sale.drink, (sold.get(sale.drink) ?? 0) + sale.qty);
+      }
+    }
+    const bestSelling = [...sold.entries()].sort((first, second) => second[1] - first[1]).map(([id]) => id);
+    const ids = [...bestSelling, ...data.drinks.map((drink) => drink.id)];
+    return [...new Set(ids)].slice(0, 5).flatMap((id) => {
+      const drink = data.drinks.find((item) => item.id === id);
+      return drink ? [drink] : [];
+    });
+  }, [data.drinks, data.recentSales]);
+
+  function addLine(drink: Drink, option: { value: string; label: string; price: number }, amount: number) {
+    setRoundId(roundId || crypto.randomUUID());
+    setRound((current) => {
+      const existing = current.find((line) => line.drinkId === drink.id && line.size === option.value);
+      if (existing) {
+        return current.map((line) => line.operationId === existing.operationId
+          ? { ...line, quantity: line.quantity + amount }
+          : line);
+      }
+      return [...current, {
+        operationId: crypto.randomUUID(),
+        drinkId: drink.id,
+        size: option.value,
+        quantity: amount,
+        unitPrice: option.price,
+        label: `${drink.name} · ${option.label}`,
+      }];
+    });
+  }
+
   function addToRound() {
     if (!chosen || !selectedPortion) return;
-    const nextRound = roundId || crypto.randomUUID();
-    const id = crypto.randomUUID();
-    setRoundId(nextRound);
-    setRound([...round, { operationId: id, drinkId: chosen.id, size: selectedPortion.value, quantity, unitPrice: selectedPortion.price, label: `${chosen.name} · ${selectedPortion.label}` }]);
+    addLine(chosen, selectedPortion, quantity);
     setQuantity(1);
   }
+
+  function changeLinePortion(line: RoundLine, value: string) {
+    const drink = data.drinks.find((item) => item.id === line.drinkId);
+    const option = drink ? portionOptions(drink).find((item) => item.value === value) : null;
+    if (!drink || !option) return;
+    setRound((current) => current.map((item) => item.operationId === line.operationId
+      ? { ...item, size: option.value, unitPrice: option.price, label: `${drink.name} · ${option.label}` }
+      : item));
+  }
+
   const total = round.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
   return (
     <div className="content-columns">
       <section>
         <div className="section-block section-first">
-          <div className="section-head"><div><h2>Build a round</h2><p>Pick a product and portion</p></div><Beer size={18} /></div>
+          <div className="section-head"><div><h2>Counter</h2><p>Popular today</p></div><Beer size={18} /></div>
           {data.drinks.length === 0 ? <EmptyNote>Add products in Stock before recording sales.</EmptyNote> : <>
+            {favorites.length > 0 && <div className="counter-favorites" aria-label="Popular products">
+              {favorites.map((drink) => {
+                const drinkOptions = portionOptions(drink);
+                const standard = drinkOptions.find((option) => option.value === "full") ?? drinkOptions[0];
+                return standard ? <Button key={drink.id} className="favorite-sale-button" variant="outline" onClick={() => addLine(drink, standard, 1)}>
+                  <span>{drink.name}</span><strong>{formatKes(standard.price)}</strong>
+                </Button> : null;
+              })}
+            </div>}
             <Field label="Find product"><Input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Search the menu" /></Field>
             <div className="button-row my-3">
               {filtered.slice(0, 8).map((drink) => <Button key={drink.id} size="sm" variant={chosen?.id === drink.id ? "secondary" : "outline"} onClick={() => { setDrinkId(drink.id); setPortion(portionOptions(drink)[0]?.value ?? "full"); }}>{drink.name}</Button>)}
@@ -602,7 +661,30 @@ function CounterView({
       <section>
         <div className="section-block section-first">
           <div className="section-head"><div><h2>Current round</h2><p>{round.length} line{round.length === 1 ? "" : "s"}</p></div><strong>{formatKes(total)}</strong></div>
-          {round.length === 0 ? <EmptyNote>Add a drink or item to the round.</EmptyNote> : <div className="round-list">{round.map((line) => <div className="round-item" key={line.operationId}><strong>{line.label}</strong><span>× {line.quantity}</span><span>{formatKes(line.unitPrice * line.quantity)}</span><Button variant="ghost" size="icon" aria-label={`Remove ${line.label}`} onClick={() => { const next = round.filter((item) => item.operationId !== line.operationId); setRound(next); if (next.length === 0) setRoundId(""); }}><X size={14} /></Button></div>)}</div>}
+          {round.length === 0 ? <EmptyNote>Add a drink or item to the round.</EmptyNote> : <div className="round-list">{round.map((line) => {
+            const drink = data.drinks.find((item) => item.id === line.drinkId);
+            const lineOptions = drink ? portionOptions(drink) : [];
+            return <div className="round-item" key={line.operationId}>
+              <div className="round-item-title"><strong>{line.label}</strong></div>
+              <Select value={line.size} onValueChange={(value) => changeLinePortion(line, value)}>
+                <SelectTrigger className="round-portion-trigger" aria-label={`Portion for ${line.label}`}><SelectValue /></SelectTrigger>
+                <SelectContent>{lineOptions.map((option) => <SelectItem key={option.value} value={option.value}>{option.label} · {formatKes(option.price)}</SelectItem>)}</SelectContent>
+              </Select>
+              <div className="quantity-stepper" aria-label={`Quantity ${line.quantity}`}>
+                <Button variant="ghost" size="icon" aria-label={`Decrease ${line.label}`} onClick={() => {
+                  const next = line.quantity > 1
+                    ? round.map((item) => item.operationId === line.operationId ? { ...item, quantity: item.quantity - 1 } : item)
+                    : round.filter((item) => item.operationId !== line.operationId);
+                  setRound(next);
+                  if (next.length === 0) setRoundId("");
+                }}><Minus size={14} /></Button>
+                <span>{line.quantity}</span>
+                <Button variant="ghost" size="icon" aria-label={`Increase ${line.label}`} onClick={() => setRound(round.map((item) => item.operationId === line.operationId ? { ...item, quantity: item.quantity + 1 } : item))}><Plus size={14} /></Button>
+              </div>
+              <strong className="round-line-total">{formatKes(line.unitPrice * line.quantity)}</strong>
+              <Button variant="ghost" size="icon" aria-label={`Remove ${line.label}`} onClick={() => { const next = round.filter((item) => item.operationId !== line.operationId); setRound(next); if (next.length === 0) setRoundId(""); }}><X size={14} /></Button>
+            </div>;
+          })}</div>}
           {round.length > 0 && <div className="form-fields">
             <Field label="Payment"><Select value={payment} onValueChange={(value) => setPayment(value as PaymentType)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cash">Cash</SelectItem><SelectItem value="mpesa">M-Pesa</SelectItem><SelectItem value="deni">Customer debt</SelectItem>{data.role === "owner" && <SelectItem value="owner">Owner take</SelectItem>}</SelectContent></Select></Field>
             {payment === "deni" && <Field label="Customer"><Input value={customer} onChange={(event) => setCustomer(event.target.value)} placeholder="Customer name" /></Field>}

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { removeAcknowledgedSales, type PendingSale } from "@/lib/kaunta.offline";
 import {
   GRACE_DURATION_MS,
   PLAN_PRICES_CENTS,
@@ -34,5 +35,24 @@ describe("Kaunta subscription rules", () => {
   it("counts bottle stock by bottles and keg stock by millilitres", () => {
     expect(stockUnits({ stock_ml: 1_500, size: 750, keg: 0 })).toBe(2);
     expect(stockUnits({ stock_ml: 50_000, size: 50_000, keg: 1 })).toBe(50_000);
+  });
+});
+
+describe("Kaunta offline sales", () => {
+  it("removes only acknowledged sales and preserves new sales added during sync", () => {
+    const sale = (operationId: string): PendingSale => ({
+      drinkId: "tusker",
+      size: "full",
+      quantity: 1,
+      payment: "cash",
+      customer: "",
+      round: "round-1",
+      operationId,
+    });
+    const batch = [sale("sent-1"), sale("sent-2")];
+    const currentOutbox = [...batch, sale("added-while-waiting")];
+
+    expect(removeAcknowledgedSales(currentOutbox, new Set([batch[0]?.operationId ?? ""])))
+      .toEqual([batch[1], sale("added-while-waiting")]);
   });
 });

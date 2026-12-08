@@ -387,7 +387,7 @@ function AppPage() {
           {subscriptionStatus === "suspended" && <div className="banner-line banner-danger mt-3"><CreditCard size={16} /><span>New sales are paused until the subscription is renewed. Your saved ledger is still here.</span></div>}
           {pendingSales.length > 0 && <div className="banner-line mt-3"><CloudOff size={16} /><span>{pendingSales.length} sale{pendingSales.length === 1 ? "" : "s"} still waiting to sync from this device.</span></div>}
 
-          <div className="metric-grid section-first">
+          <div className="metric-grid metrics-three section-first">
             <Metric label="Cash today" value={formatKes(collectedCash)} note={`${salesToday.filter((sale) => sale.pay === "cash" && sale.price > 0).length} sales`} />
             <Metric label="M-Pesa today" value={formatKes(collectedMpesa)} note={`${salesToday.filter((sale) => sale.pay === "mpesa" && sale.price > 0).length} sales`} />
             <Metric label="Debt outstanding" value={formatKes(debtOutstanding)} note={`${data.debts.filter((debt) => debt.amount > 0).length} customers`} />
@@ -641,7 +641,7 @@ function CounterView({
               {favorites.map((drink) => {
                 const drinkOptions = portionOptions(drink);
                 const standard = drinkOptions.find((option) => option.value === "full") ?? drinkOptions[0];
-                return standard ? <Button key={drink.id} className="favorite-sale-button" variant="outline" onClick={() => addLine(drink, standard, 1)}>
+                return standard ? <Button key={drink.id} className="favorite-sale-button flex-col items-start justify-center h-auto min-h-16 gap-1" variant="outline" onClick={() => addLine(drink, standard, 1)}>
                   <span>{drink.name}</span><strong>{formatKes(standard.price)}</strong>
                 </Button> : null;
               })}
@@ -688,7 +688,6 @@ function CounterView({
           {round.length > 0 && <div className="form-fields">
             <Field label="Payment"><Select value={payment} onValueChange={(value) => setPayment(value as PaymentType)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cash">Cash</SelectItem><SelectItem value="mpesa">M-Pesa</SelectItem><SelectItem value="deni">Customer debt</SelectItem>{data.role === "owner" && <SelectItem value="owner">Owner take</SelectItem>}</SelectContent></Select></Field>
             {payment === "deni" && <Field label="Customer"><Input value={customer} onChange={(event) => setCustomer(event.target.value)} placeholder="Customer name" /></Field>}
-            <Button className="w-full" onClick={onCharge} disabled={busy}>{busy ? "Recording…" : `Charge round · ${formatKes(total)}`}<ArrowRight size={15} /></Button>
           </div>}
         </div>
       </section>
@@ -1002,6 +1001,16 @@ function HistoryView({ data, onRefresh }: { data: Dashboard; onRefresh: () => Pr
   );
 }
 
+type OwnerSection = "today" | "stock" | "staff" | "money" | "settings";
+
+const ownerSectionItems: { id: OwnerSection; label: string; icon: LucideIcon }[] = [
+  { id: "today", label: "Today", icon: Activity },
+  { id: "stock", label: "Stock", icon: Boxes },
+  { id: "staff", label: "Staff", icon: Users },
+  { id: "money", label: "Money", icon: CircleDollarSign },
+  { id: "settings", label: "Settings", icon: ShieldCheck },
+];
+
 function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Promise<void> }) {
   const staffFn = useServerFn(saveStaff);
   const planFn = useServerFn(changePlan);
@@ -1027,6 +1036,7 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [reportRows, setReportRows] = useState<Sale[]>([]);
+  const [activeSection, setActiveSection] = useState<OwnerSection>("today");
   const today = new Date();
   const [dateFrom, setDateFrom] = useState(new Date(today.getTime() - 6 * 86400000).toISOString().slice(0, 10));
   const [dateTo, setDateTo] = useState(today.toISOString().slice(0, 10));
@@ -1099,12 +1109,70 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
   const reportRestocks = data.restocks.filter((item) => item.t >= reportFrom && item.t <= reportUntil).length;
   const reportWaste = data.waste.filter((item) => item.t >= reportFrom && item.t <= reportUntil).length;
   const reportCounts = data.stocktakes.filter((item) => item.t >= reportFrom && item.t <= reportUntil).length;
+  const lowStockDrinks = data.drinks.filter((drink) => stockUnits(drink) <= 2);
+  const orderedDrinks = [...data.drinks].sort((first, second) => stockUnits(first) - stockUnits(second));
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+  const todaySales = data.recentSales.filter((sale) => sale.t >= todayStart.getTime() && !sale.drink.startsWith("_"));
+  const shiftSummaries = data.shifts.slice(0, 8).map((shift) => {
+    const shiftSales = data.recentSales.filter((sale) => sale.uid === shift.user_id && sale.t >= shift.open_at && (shift.close_at === null || sale.t <= shift.close_at) && !sale.drink.startsWith("_"));
+    return {
+      shift,
+      sales: shiftSales.filter((sale) => sale.price > 0 && sale.pay !== "owner").length,
+      returns: shiftSales.filter((sale) => sale.price < 0).length,
+      ownerTakes: shiftSales.filter((sale) => sale.price > 0 && sale.pay === "owner").length,
+      debt: shiftSales.filter((sale) => sale.price > 0 && sale.pay === "deni").reduce((sum, sale) => sum + sale.price, 0),
+    };
+  });
 
   return (
-    <div>
+    <div className="owner-desk">
+      <div className="owner-section-nav" aria-label="Owner desk sections">
+        {ownerSectionItems.map((item) => {
+          const Icon = item.icon;
+          return <Button key={item.id} type="button" variant={activeSection === item.id ? "secondary" : "ghost"} aria-pressed={activeSection === item.id} onClick={() => setActiveSection(item.id)}><Icon size={15} />{item.label}</Button>;
+        })}
+      </div>
       {message && <p className="inline-message success mb-4" role="status">{message}</p>}
-      <div className="content-columns">
-        <section>
+      {activeSection === "today" && <section className="owner-pane">
+        <div className="metric-grid metrics-three section-first">
+          <Metric label="Open shifts" value={String(data.shifts.filter((shift) => shift.close_at === null).length)} note="Currently serving" />
+          <Metric label="Low stock" value={String(lowStockDrinks.length)} note="At or below two units" />
+          <Metric label="Owner takes" value={formatKes(todaySales.filter((sale) => sale.pay === "owner" && sale.price > 0).reduce((sum, sale) => sum + sale.price, 0))} note="Today" />
+        </div>
+        <div className="content-columns">
+          <section className="section-block section-first">
+            <div className="section-head"><div><h2>Recent activity</h2><p>Latest actions on this bar</p></div><Activity size={18} /></div>
+            {data.changes.length === 0 ? <EmptyNote>No activity has been recorded yet.</EmptyNote> : <div className="data-list">{data.changes.slice(0, 8).map((change) => <div className="data-row" key={change.seq}><div className="data-row-main"><strong>{change.type.replaceAll("_", " ")}</strong><span>{change.uname || "Team member"} · {new Date(change.created_at).toLocaleString("en-KE")}</span></div></div>)}</div>}
+          </section>
+          <section className="section-block section-first">
+            <div className="section-head"><div><h2>Recent shifts</h2><p>Returns, owner takes, and debt by operator</p></div><Users size={18} /></div>
+            {shiftSummaries.length === 0 ? <EmptyNote>Staff shifts will appear here after the first shift opens.</EmptyNote> : <div className="data-list">{shiftSummaries.map(({ shift, sales, returns, ownerTakes, debt }) => <div className="data-row" key={shift.id}><div className="data-row-main"><strong>{shift.user_name || "Team member"}</strong><span>{new Date(shift.open_at).toLocaleString("en-KE")} · {shift.close_at === null ? "Open shift" : "Closed"}</span><span>{sales} sales · {returns} returns · {ownerTakes} owner takes · {formatKes(debt)} debt</span></div></div>)}</div>}
+          </section>
+        </div>
+      </section>}
+
+      {activeSection === "stock" && <section className="owner-pane">
+        <div className="metric-grid metrics-three section-first">
+          <Metric label="Products" value={String(data.drinks.length)} note="In the ledger" />
+          <Metric label="Low stock" value={String(lowStockDrinks.length)} note="At or below two units" />
+          <Metric label="Shelf counts" value={String(data.stocktakes.length)} note="Recent records" />
+        </div>
+        <div className="content-columns">
+          <section className="section-block section-first">
+            <div className="section-head"><div><h2>Stock watch</h2><p>Lowest quantities first</p></div><Boxes size={18} /></div>
+            {orderedDrinks.length === 0 ? <EmptyNote>Add the first bottle, keg, or item from Stock.</EmptyNote> : <div className="data-list">{orderedDrinks.map((drink) => <div className="data-row" key={drink.id}><div className="data-row-main"><strong>{drink.name}</strong><span>{drink.keg ? "Keg" : drink.goods ? drink.unit || "Goods" : `${drink.size} ml bottle`}</span></div><div className="data-row-side"><strong>{stockUnits(drink).toLocaleString("en-KE", { maximumFractionDigits: 1 })}</strong><span className="metric-note">{drink.keg ? "ml" : drink.unit || "units"}</span></div>{stockUnits(drink) <= 2 && <span className="status-chip warn">Low</span>}</div>)}</div>}
+          </section>
+          <section className="section-block section-first">
+            <div className="section-head"><div><h2>Physical counts</h2><p>Latest shelf checks</p></div><ClipboardCheck size={18} /></div>
+            {data.stocktakes.length === 0 ? <EmptyNote>No shelf counts have been saved yet.</EmptyNote> : <div className="data-list">{data.stocktakes.slice(0, 8).map((take) => <div className="data-row" key={take.id}><div className="data-row-main"><strong>{take.by_name || "Shelf count"}</strong><span>{new Date(take.t).toLocaleString("en-KE")}</span></div><span className="metric-note">{take.note || "Count saved"}</span></div>)}</div>}
+          </section>
+        </div>
+      </section>}
+
+      {activeSection === "staff" && <section className="owner-pane">
+        <div className="content-columns">
+          <section>
           <div className="section-block section-first">
             <div className="section-head"><div><h2>Staff roster</h2><p>Share the join code with employees who have verified email accounts.</p></div><Users size={18} /></div>
             <div className="banner-line"><ShieldCheck size={15} /><span>Bar code <strong>{data.bar?.join_code ?? "—"}</strong> · <Button variant="link" className="h-auto p-0" onClick={() => void navigator.clipboard.writeText(data.bar?.join_code ?? "")}>Copy code<Copy size={12} /></Button></span></div>
@@ -1115,8 +1183,17 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
               <div className="button-row"><Button variant="outline" type="submit" disabled={busy}>{editingStaffId ? "Save employee" : <><Plus size={14} />Add employee</>}</Button>{editingStaffId && <Button variant="ghost" type="button" onClick={() => { setEditingStaffId(null); setStaffName(""); setStaffPhone(""); }}>Cancel edit</Button>}</div>
             </form>
           </div>
+          </section>
+          <section className="section-block section-first">
+            <div className="section-head"><div><h2>Recent shifts</h2><p>Sales, returns, owner takes, and debt</p></div><History size={18} /></div>
+            {shiftSummaries.length === 0 ? <EmptyNote>No shifts have been recorded yet.</EmptyNote> : <div className="data-list">{shiftSummaries.map(({ shift, sales, returns, ownerTakes, debt }) => <div className="data-row" key={shift.id}><div className="data-row-main"><strong>{shift.user_name || "Team member"}</strong><span>{new Date(shift.open_at).toLocaleString("en-KE")} · {shift.close_at === null ? "Open" : "Closed"}</span><span>{sales} sales · {returns} returns · {ownerTakes} owner takes · {formatKes(debt)} debt</span></div></div>)}</div>}
+          </section>
+        </div>
+      </section>}
 
-          <div className="section-block">
+      {activeSection === "money" && <div className="owner-pane content-columns">
+        <section>
+          <div className="section-block section-first">
             <div className="section-head"><div><h2>Seven-day report</h2><p>Filter, copy, or download recorded sales</p></div><BookOpen size={18} /></div>
             <form className="form-grid" onSubmit={runReport}>
               <Field label="From"><Input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></Field>
@@ -1127,7 +1204,6 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
             {reportRows.length > 0 && <div className="banner-line mt-3"><BookOpen size={15} /><span>From {dateFrom} to {dateTo}: {reportRows.filter((sale) => sale.price > 0 && sale.pay !== "owner").length} sales, {formatKes(reportTotals.cash + reportTotals.mpesa)} collected, {formatKes(reportTotals.deni)} added to customer debt, {reportReturns} returns, {reportRestocks} restocks, {reportWaste} stock losses, {reportCounts} shelf counts, and {formatKes(reportOwnerTakes)} in owner takes.</span></div>}
           </div>
         </section>
-
         <section>
           <div className="section-block section-first">
             <div className="section-head"><div><h2>Subscription</h2><p>Trial, plan, and M-Pesa renewal</p></div><CreditCard size={18} /></div>
@@ -1149,28 +1225,26 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
             </div>
             {data.payments.length > 0 && <div className="data-list">{data.payments.slice(0, 5).map((item) => <div className="data-row" key={item.id}><div className="data-row-main"><strong>{item.status === "paid" ? "Paid" : item.status === "pending" ? "Pending" : "Failed"}</strong><span>{new Date(item.created_at).toLocaleDateString("en-KE")} · {item.mpesa_ref || item.checkout_id || "M-Pesa"}</span></div><strong>{formatKes(item.amount)}</strong></div>)}</div>}
           </div>
-
-          <div className="section-block">
-            <div className="section-head"><div><h2>Account settings</h2><p>Profile, daily totals, and password</p></div></div>
-            <form className="form-fields" onSubmit={saveBarName}>
-              <Field label="Bar name"><Input value={barName} onChange={(event) => setBarName(event.target.value)} required maxLength={60} /></Field>
-              <Button type="submit" variant="outline" disabled={busy}>Save bar name</Button>
-            </form>
-            <form className="form-fields" onSubmit={async (event) => { event.preventDefault(); setBusy(true); try { await updateProfileFn({ data: { name: profileName, phone: profilePhone } }); setMessage("Profile saved."); await onRefresh(); } catch (error) { setMessage(error instanceof Error ? error.message : "Could not save profile."); } finally { setBusy(false); } }}>
-              <Field label="Your name"><Input value={profileName} onChange={(event) => setProfileName(event.target.value)} required /></Field>
-              <Field label="Phone"><Input type="tel" value={profilePhone} onChange={(event) => setProfilePhone(event.target.value)} /></Field>
-              <Button type="submit" variant="outline" disabled={busy}>Save profile</Button>
-            </form>
-            <div className="button-row mt-3">
-              <Button variant="outline" onClick={async () => { if (!window.confirm("Start a new business day and reset the sold-today totals?")) return; try { await newDayFn(); await onRefresh(); setMessage("A new business day has started."); } catch (error) { setMessage(error instanceof Error ? error.message : "Could not start the day."); } }}><RefreshCw size={14} />Start new day</Button>
-              <Button variant="outline" onClick={async () => { if (!window.confirm("Replace the current six-digit staff code? Anyone using the old code will need the new one.")) return; try { const result = await regenerateCodeFn(); await onRefresh(); setMessage(`New staff code: ${JSON.stringify(result)}`); } catch (error) { setMessage(error instanceof Error ? error.message : "Could not change the code."); } }}><ShieldCheck size={14} />Change staff code</Button>
-            </div>
-            <PasswordChange />
-          </div>
         </section>
       </div>
 
-      {data.changes.length > 0 && <div className="section-block"><div className="section-head"><div><h2>Recent activity</h2><p>Last actions recorded for this bar</p></div><Activity size={18} /></div><div className="data-list">{data.changes.slice(0, 8).map((change) => <div className="data-row" key={change.seq}><div className="data-row-main"><strong>{change.type.replaceAll("_", " ")}</strong><span>{change.uname || "Team member"} · {new Date(change.created_at).toLocaleString("en-KE")}</span></div></div>)}</div></div>}
+      {activeSection === "settings" && <section className="owner-pane section-block section-first">
+        <div className="section-head"><div><h2>Account settings</h2><p>Bar, owner profile, work day, and password</p></div><ShieldCheck size={18} /></div>
+        <form className="form-fields" onSubmit={saveBarName}>
+          <Field label="Bar name"><Input value={barName} onChange={(event) => setBarName(event.target.value)} required maxLength={60} /></Field>
+          <Button type="submit" variant="outline" disabled={busy}>Save bar name</Button>
+        </form>
+        <form className="form-fields" onSubmit={async (event) => { event.preventDefault(); setBusy(true); try { await updateProfileFn({ data: { name: profileName, phone: profilePhone } }); setMessage("Profile saved."); await onRefresh(); } catch (error) { setMessage(error instanceof Error ? error.message : "Could not save profile."); } finally { setBusy(false); } }}>
+          <Field label="Your name"><Input value={profileName} onChange={(event) => setProfileName(event.target.value)} required /></Field>
+          <Field label="Phone"><Input type="tel" value={profilePhone} onChange={(event) => setProfilePhone(event.target.value)} /></Field>
+          <Button type="submit" variant="outline" disabled={busy}>Save profile</Button>
+        </form>
+        <div className="button-row mt-3">
+          <Button variant="outline" onClick={async () => { if (!window.confirm("Start a new business day and reset the sold-today totals?")) return; try { await newDayFn(); await onRefresh(); setMessage("A new business day has started."); } catch (error) { setMessage(error instanceof Error ? error.message : "Could not start the day."); } }}><RefreshCw size={14} />Start new day</Button>
+          <Button variant="outline" onClick={async () => { if (!window.confirm("Replace the current six-digit staff code? Anyone using the old code will need the new one.")) return; try { const result = await regenerateCodeFn(); await onRefresh(); setMessage(`New staff code: ${JSON.stringify(result)}`); } catch (error) { setMessage(error instanceof Error ? error.message : "Could not change the code."); } }}><ShieldCheck size={14} />Change staff code</Button>
+        </div>
+        <PasswordChange />
+      </section>}
     </div>
   );
 }

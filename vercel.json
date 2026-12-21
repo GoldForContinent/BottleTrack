@@ -2,7 +2,6 @@
   "framework": "vite",
   "buildCommand": "vite build",
   "outputDirectory": "dist",
-  "frameworks": ["vite"],
   "env": {
     "SUPABASE_URL": "https://yaxpajwdpziyqqznkxwb.supabase.co",
     "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_cFnML_A1IPOCjSD0xCJwBw_ABt2XXFp",

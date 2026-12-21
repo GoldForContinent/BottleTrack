@@ -28,6 +28,7 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldCheck,
+  Sun,
   Users,
   Wifi,
   X,
@@ -147,12 +148,30 @@ function AppPage() {
   const [closeDebt, setCloseDebt] = useState("0");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [lightMode, setLightMode] = useState(false);
 
   const storageKey = `kaunta:outbox:${data.user.id}:${data.bar?.id ?? "setup"}`;
 
   useEffect(() => {
     if (search.tab) setActiveTab(search.tab);
   }, [search.tab]);
+
+  useEffect(() => {
+    try {
+      setLightMode(window.localStorage.getItem("kaunta:light-mode") === "true");
+    } catch {
+      setLightMode(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("light", lightMode);
+    try {
+      window.localStorage.setItem("kaunta:light-mode", String(lightMode));
+    } catch {
+      // Theme selection still applies for this session when storage is unavailable.
+    }
+  }, [lightMode]);
 
   useEffect(() => {
     let cancelled = false;
@@ -363,6 +382,7 @@ function AppPage() {
         </div>
         <div className="button-row">
           <span className={`status-chip${online ? " online" : " warn"}`}>{online ? <Wifi size={13} /> : <CloudOff size={13} />}{online ? "Online" : "Offline"}{pendingSales.length > 0 ? ` · ${pendingSales.length} queued` : ""}</span>
+          <Button variant="ghost" size="icon" aria-label={lightMode ? "Switch to dark theme" : "Switch to light theme"} title={lightMode ? "Switch to dark theme" : "Switch to light theme"} onClick={() => setLightMode((current) => !current)}><Sun size={16} /></Button>
           {role === "owner" && <Button variant="outline" size="sm" onClick={() => navTo("owner")}><ShieldCheck size={14} />Owner desk</Button>}
           <Button variant="ghost" size="icon" aria-label="Sign out" title="Sign out" onClick={logout}><LogOut size={16} /></Button>
         </div>
@@ -1227,6 +1247,7 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
           </div>
         </section>
       </div>
+      }
 
       {activeSection === "settings" && <section className="owner-pane section-block section-first">
         <div className="section-head"><div><h2>Account settings</h2><p>Bar, owner profile, work day, and password</p></div><ShieldCheck size={18} /></div>

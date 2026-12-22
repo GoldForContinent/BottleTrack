@@ -44,7 +44,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Toggle } from "@/components/ui/toggle";
+import { Switch } from "@/components/ui/switch";
 import {
   Select,
   SelectContent,
@@ -1799,7 +1799,9 @@ function ProductForm({
     drink?.keg === 1 ? "keg" : drink?.goods === 1 ? "goods" : "bottle";
   const [name, setName] = useState(drink?.name ?? "");
   const [type, setType] = useState<ProductValues["category"]>(category);
-  const [divisible, setDivisible] = useState(drink?.divisible === 1 || drink?.divisible === true);
+  const [divisible, setDivisible] = useState(
+    drink ? drink.divisible === 1 || drink.divisible === true : true,
+  );
   const [size, setSize] = useState(drink?.size ?? 750);
   const [fullPrice, setFullPrice] = useState(drink?.full_price ?? 0);
   const [halfPrice, setHalfPrice] = useState(drink?.half_price ?? 0);
@@ -1837,7 +1839,7 @@ function ProductForm({
           unit,
           subUnit,
           cups,
-          divisible,
+          divisible: type === "bottle" ? divisible : false,
         });
       }}
     >
@@ -1870,10 +1872,12 @@ function ProductForm({
         </Field>
         {type === "bottle" && (
           <Field label="Divisible (sell half/quarter)">
-            <Toggle checked={divisible} onCheckedChange={(v) => setDivisible(v)} />
-            <span className="text-small text-muted">
-              Allows selling half and quarter portions at half/quarter price
-            </span>
+            <div className="row" style={{ gap: 10, alignItems: "center" }}>
+              <Switch checked={divisible} onCheckedChange={(checked) => setDivisible(checked)} />
+              <span className="text-small text-muted">
+                {divisible ? "On — half & quarter portions enabled" : "Off — full bottle only"}
+              </span>
+            </div>
           </Field>
         )}
         <Field

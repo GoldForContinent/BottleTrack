@@ -888,3 +888,33 @@
     }
   }
 }
+
+/* Stock page quick actions: the section header stays pinned below the app
+   topbar so Add/Receive remain reachable through a long product list.
+   Unlayered on purpose — it must win over .section-head's margins. */
+.stock-actions {
+  position: sticky;
+  top: 68px;
+  z-index: 20;
+  background: var(--background);
+  margin-bottom: 0;
+  padding-bottom: 14px;
+}
+
+/* Keeps the opened panel clear of the topbar + sticky header. */
+.stock-panel-anchor {
+  scroll-margin-top: 140px;
+}
+
+.count-trigger svg {
+  transition: transform 160ms ease;
+}
+.count-trigger[data-state="open"] svg {
+  transform: rotate(180deg);
+}
+
+@media (max-width: 700px) {
+  .stock-actions {
+    top: 60px;
+  }
+}

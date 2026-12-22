@@ -114,13 +114,22 @@ const dashboardQuery = queryOptions({
       const { data } = await supabase.auth.getSession();
       const userId = data.session?.user.id;
       if (!navigator.onLine && userId) {
-        const cached = window.localStorage.getItem(`kaunta:dashboard:${userId}`);
-        if (cached) return JSON.parse(cached) as Dashboard;
+        try {
+          const cached = window.localStorage.getItem(`kaunta:dashboard:${userId}`);
+          if (cached) return JSON.parse(cached) as Dashboard;
+        } catch {
+          // Corrupt or unreadable cache — fall through to a network fetch.
+        }
       }
     }
     const result = await getDashboard();
     if (typeof window !== "undefined") {
-      window.localStorage.setItem(`kaunta:dashboard:${result.user.id}`, JSON.stringify(result));
+      try {
+        window.localStorage.setItem(`kaunta:dashboard:${result.user.id}`, JSON.stringify(result));
+      } catch {
+        // Quota exceeded or storage blocked: the in-memory result still works;
+        // a failed cache write must never fail the dashboard query itself.
+      }
     }
     return result;
   },

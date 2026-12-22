@@ -115,11 +115,16 @@ export const getDashboard = createServerFn({ method: "GET" })
         .select("*")
         .eq("bar_id", barId)
         .order("amount", { ascending: false }),
+      // Recent-sales snapshot for today's totals, favorites, and the history
+      // tab. This query was previously unbounded: the payload grew with every
+      // sale ever made and eventually overflowed the browser's localStorage
+      // cache, which made dashboard loads fail even while online.
       context.supabase
         .from("sales")
         .select("*")
         .eq("bar_id", barId)
-        .order("t", { ascending: false }),
+        .order("t", { ascending: false })
+        .limit(2000),
       context.supabase.from("staff_roster").select("*").eq("bar_id", barId).order("full_name"),
       context.supabase
         .from("shifts")

@@ -1799,7 +1799,7 @@ function ProductForm({
     drink?.keg === 1 ? "keg" : drink?.goods === 1 ? "goods" : "bottle";
   const [name, setName] = useState(drink?.name ?? "");
   const [type, setType] = useState<ProductValues["category"]>(category);
-  const [divisible, setDivisible] = useState(drink?.divisible ?? true);
+  const [divisible, setDivisible] = useState(drink?.divisible === 1 || drink?.divisible === true);
   const [size, setSize] = useState(drink?.size ?? 750);
   const [fullPrice, setFullPrice] = useState(drink?.full_price ?? 0);
   const [halfPrice, setHalfPrice] = useState(drink?.half_price ?? 0);

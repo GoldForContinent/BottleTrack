@@ -484,11 +484,13 @@ export const verifyShiftPin = createServerFn({ method: "POST" })
 export const saveReturn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) =>
-    z.object({
-      saleId: z.number().int().positive(),
-      reason: z.string().max(120).default(""),
-      approvedBy: z.string().max(60).default(""),
-    }),
+    z
+      .object({
+        saleId: z.number().int().positive(),
+        reason: z.string().max(120).default(""),
+        approvedBy: z.string().max(60).default(""),
+      })
+      .parse(input),
   )
   .handler(async ({ data, context }) => {
     const { data: result, error } = await context.supabase.rpc("save_return", {

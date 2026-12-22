@@ -1083,7 +1083,7 @@ function CounterView({
       if (existing) {
         return current.map((line) =>
           line.operationId === existing.operationId
-            ? { ...line, quantity: line.quantity + amount }
+            ? { ...line, quantity: Math.min(100, line.quantity + amount) }
             : line,
         );
       }
@@ -1206,7 +1206,7 @@ function CounterView({
                       max={100}
                       value={quantity}
                       onChange={(event) =>
-                        setQuantity(Math.max(1, Number(event.target.value) || 1))
+                        setQuantity(Math.min(100, Math.max(1, Number(event.target.value) || 1)))
                       }
                     />
                   </Field>
@@ -1297,7 +1297,7 @@ function CounterView({
                           setRound(
                             round.map((item) =>
                               item.operationId === line.operationId
-                                ? { ...item, quantity: item.quantity + 1 }
+                                ? { ...item, quantity: Math.min(100, item.quantity + 1) }
                                 : item,
                             ),
                           )
@@ -1799,7 +1799,7 @@ function ProductForm({
     drink?.keg === 1 ? "keg" : drink?.goods === 1 ? "goods" : "bottle";
   const [name, setName] = useState(drink?.name ?? "");
   const [type, setType] = useState<ProductValues["category"]>(category);
-  const [divisible, setDivisible] = useState(drink?.divisible === 1 || drink?.divisible === true);
+  const [divisible, setDivisible] = useState(drink?.divisible === 1);
   const [size, setSize] = useState(drink?.size ?? 750);
   const [fullPrice, setFullPrice] = useState(drink?.full_price ?? 0);
   const [halfPrice, setHalfPrice] = useState(drink?.half_price ?? 0);
@@ -1870,7 +1870,7 @@ function ProductForm({
         </Field>
         {type === "bottle" && (
           <Field label="Divisible (sell half/quarter)">
-            <Toggle checked={divisible} onCheckedChange={(v) => setDivisible(v)} />
+            <Toggle pressed={divisible} onPressedChange={setDivisible} />
             <span className="text-small text-muted">
               Allows selling half and quarter portions at half/quarter price
             </span>
@@ -2170,9 +2170,12 @@ function HistoryView({ data, onRefresh }: { data: Dashboard; onRefresh: () => Pr
   const returnFn = useServerFn(returnSale);
   const reportFn = useServerFn(getSalesReport);
   const [rows, setRows] = useState<Sale[]>(data.recentSales);
+  const [customReport, setCustomReport] = useState(false);
   const [message, setMessage] = useState("");
   const [busyId, setBusyId] = useState<number | null>(null);
-  useEffect(() => setRows(data.recentSales), [data.recentSales]);
+  useEffect(() => {
+    if (!customReport) setRows(data.recentSales);
+  }, [data.recentSales, customReport]);
 
   async function loadToday() {
     const start = new Date();
@@ -2182,6 +2185,7 @@ function HistoryView({ data, onRefresh }: { data: Dashboard; onRefresh: () => Pr
     try {
       const result = await reportFn({ data: { from: start.getTime(), until: end.getTime() } });
       setRows(result);
+      setCustomReport(true);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not load today’s report.");
     }

@@ -1843,7 +1843,9 @@ function ProductForm({
           barrels: Number(barrels),
           unit,
           subUnit,
-          cups,
+          // Cups only apply to kegs; other types must not submit the default
+          // zero-price cup row (the schema validates every cup's price).
+          cups: type === "keg" ? cups : [],
           divisible: type === "bottle" ? divisible : false,
           updateStock,
         });

@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useState, type Dispatch, type FormEvent, type ReactNode, type SetStateAction } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type Dispatch,
+  type FormEvent,
+  type ReactNode,
+  type SetStateAction,
+} from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { queryOptions, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -36,7 +44,13 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
 import {
   adjustDebt,
@@ -63,8 +77,18 @@ import {
   startNewDay,
   updateAccountProfile,
 } from "@/lib/kaunta.functions";
-import { formatKes, getSubscriptionStatus, normalizeKenyanPhone, stockUnits } from "@/lib/kaunta.rules";
-import { acknowledgeOutbox, appendOutbox, readOutbox, type PendingSale } from "@/lib/kaunta.offline";
+import {
+  formatKes,
+  getSubscriptionStatus,
+  normalizeKenyanPhone,
+  stockUnits,
+} from "@/lib/kaunta.rules";
+import {
+  acknowledgeOutbox,
+  appendOutbox,
+  readOutbox,
+  type PendingSale,
+} from "@/lib/kaunta.offline";
 import type { Tables } from "@/integrations/supabase/types";
 
 type Dashboard = Awaited<ReturnType<typeof getDashboard>>;
@@ -106,14 +130,22 @@ export const Route = createFileRoute("/_authenticated/app")({
   head: () => ({
     meta: [
       { title: "Kaunta Counter — Bar ledger" },
-      { name: "description", content: "Record bar sales, track stock, manage customer debt, and review shifts." },
+      {
+        name: "description",
+        content: "Record bar sales, track stock, manage customer debt, and review shifts.",
+      },
       { property: "og:title", content: "Kaunta Counter — Bar ledger" },
-      { property: "og:description", content: "Record bar sales, track stock, manage customer debt, and review shifts." },
+      {
+        property: "og:description",
+        content: "Record bar sales, track stock, manage customer debt, and review shifts.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
-  validateSearch: z.object({ tab: z.enum(["overview", "counter", "stock", "debts", "history", "owner"]).optional() }),
+  validateSearch: z.object({
+    tab: z.enum(["overview", "counter", "stock", "debts", "history", "owner"]).optional(),
+  }),
   loader: ({ context }) => context.queryClient.ensureQueryData(dashboardQuery),
   component: AppPage,
 });
@@ -128,7 +160,11 @@ const tabItems: { id: Tab; label: string; icon: LucideIcon }[] = [
 ];
 
 function AppPage() {
-  const { data } = useSuspenseQuery({ ...dashboardQuery, refetchInterval: 30_000, refetchOnWindowFocus: true });
+  const { data } = useSuspenseQuery({
+    ...dashboardQuery,
+    refetchInterval: 30_000,
+    refetchOnWindowFocus: true,
+  });
   const search = Route.useSearch();
   const queryClient = useQueryClient();
   const createBarFn = useServerFn(createBarAccount);
@@ -209,7 +245,8 @@ function AppPage() {
     window.addEventListener("online", syncQueue);
     window.addEventListener("offline", updateNetwork);
     void readQueue().then(() => {
-      if (!cancelled && navigator.storage?.persist) void navigator.storage.persist().catch(() => false);
+      if (!cancelled && navigator.storage?.persist)
+        void navigator.storage.persist().catch(() => false);
       if (!cancelled && navigator.onLine) void syncQueue();
     });
     return () => {
@@ -318,8 +355,16 @@ function AppPage() {
           <h1 className="display-title">Operator access</h1>
           <p className="lead-copy">This account manages every bar in the systems console.</p>
           <div className="button-row mt-6">
-            <Button asChild><Link to="/admin">Open systems console<ArrowRight size={16} /></Link></Button>
-            <Button variant="outline" onClick={logout}><LogOut size={15} />Sign out</Button>
+            <Button asChild>
+              <Link to="/admin">
+                Open systems console
+                <ArrowRight size={16} />
+              </Link>
+            </Button>
+            <Button variant="outline" onClick={logout}>
+              <LogOut size={15} />
+              Sign out
+            </Button>
           </div>
         </section>
       </main>
@@ -327,18 +372,42 @@ function AppPage() {
   }
 
   if (!data.role || !data.bar) {
-    return <SetupAccount profileName={data.profile.full_name} busy={busy} notice={notice} onMakeBar={makeBar} onJoinBar={joinBar} />;
+    return (
+      <SetupAccount
+        profileName={data.profile.full_name}
+        busy={busy}
+        notice={notice}
+        onMakeBar={makeBar}
+        onJoinBar={joinBar}
+      />
+    );
   }
 
   const role = data.role === "owner" ? "owner" : "staff";
-  const subscriptionStatus = data.subscription ? getSubscriptionStatus(data.subscription.trial_ends_at, data.subscription.current_period_end, Date.now()) : "suspended";
+  const subscriptionStatus = data.subscription
+    ? getSubscriptionStatus(
+        data.subscription.trial_ends_at,
+        data.subscription.current_period_end,
+        Date.now(),
+      )
+    : "suspended";
   const visibleTabs = role === "owner" ? tabItems : tabItems.filter((item) => item.id !== "owner");
-  const currentShift = data.shifts.find((shift) => shift.user_id === data.user.id && shift.close_at === null);
+  const currentShift = data.shifts.find(
+    (shift) => shift.user_id === data.user.id && shift.close_at === null,
+  );
   const dayStart = new Date();
   dayStart.setHours(0, 0, 0, 0);
-  const salesToday = data.recentSales.filter((sale) => sale.t >= dayStart.getTime() && !sale.drink.startsWith("_"));
-  const collectedCash = salesToday.reduce((sum, sale) => sum + (sale.pay === "cash" && sale.price > 0 ? sale.price : 0), 0);
-  const collectedMpesa = salesToday.reduce((sum, sale) => sum + (sale.pay === "mpesa" && sale.price > 0 ? sale.price : 0), 0);
+  const salesToday = data.recentSales.filter(
+    (sale) => sale.t >= dayStart.getTime() && !sale.drink.startsWith("_"),
+  );
+  const collectedCash = salesToday.reduce(
+    (sum, sale) => sum + (sale.pay === "cash" && sale.price > 0 ? sale.price : 0),
+    0,
+  );
+  const collectedMpesa = salesToday.reduce(
+    (sum, sale) => sum + (sale.pay === "mpesa" && sale.price > 0 ? sale.price : 0),
+    0,
+  );
   const debtOutstanding = data.debts.reduce((sum, debt) => sum + debt.amount, 0);
   const roundItems = round.reduce((sum, line) => sum + line.quantity, 0);
   const roundTotal = round.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
@@ -349,7 +418,15 @@ function AppPage() {
     if (!currentShift) return;
     setBusy(true);
     try {
-      await setShiftFn({ data: { action: "close", id: currentShift.id, cash: Number(closeCash) || 0, mpesa: Number(closeMpesa) || 0, debt: Number(closeDebt) || 0 } });
+      await setShiftFn({
+        data: {
+          action: "close",
+          id: currentShift.id,
+          cash: Number(closeCash) || 0,
+          mpesa: Number(closeMpesa) || 0,
+          debt: Number(closeDebt) || 0,
+        },
+      });
       setCloseShiftOpen(false);
       await refresh();
       setNotice("Shift closed with the counted till totals.");
@@ -374,17 +451,49 @@ function AppPage() {
   }
 
   return (
-    <div className={`app-frame${activeTab === "counter" && round.length > 0 ? " has-round-dock" : ""}`}>
+    <div
+      className={`app-frame${activeTab === "counter" && round.length > 0 ? " has-round-dock" : ""}`}
+    >
       <header className="app-topbar">
         <div className="brand-lockup">
-          <span className="brand-stamp"><Beer size={20} /></span>
-          <span><span className="brand-name">Kaunta</span><span className="brand-caption">{data.bar.name}</span></span>
+          <span className="brand-stamp">
+            <Beer size={20} />
+          </span>
+          <span>
+            <span className="brand-name">Kaunta</span>
+            <span className="brand-caption">{data.bar.name}</span>
+          </span>
         </div>
         <div className="button-row">
-          <span className={`status-chip${online ? " online" : " warn"}`}>{online ? <Wifi size={13} /> : <CloudOff size={13} />}{online ? "Online" : "Offline"}{pendingSales.length > 0 ? ` · ${pendingSales.length} queued` : ""}</span>
-          <Button variant="ghost" size="icon" aria-label={lightMode ? "Switch to dark theme" : "Switch to light theme"} title={lightMode ? "Switch to dark theme" : "Switch to light theme"} onClick={() => setLightMode((current) => !current)}><Sun size={16} /></Button>
-          {role === "owner" && <Button variant="outline" size="sm" onClick={() => navTo("owner")}><ShieldCheck size={14} />Owner desk</Button>}
-          <Button variant="ghost" size="icon" aria-label="Sign out" title="Sign out" onClick={logout}><LogOut size={16} /></Button>
+          <span className={`status-chip${online ? " online" : " warn"}`}>
+            {online ? <Wifi size={13} /> : <CloudOff size={13} />}
+            {online ? "Online" : "Offline"}
+            {pendingSales.length > 0 ? ` · ${pendingSales.length} queued` : ""}
+          </span>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={lightMode ? "Switch to dark theme" : "Switch to light theme"}
+            title={lightMode ? "Switch to dark theme" : "Switch to light theme"}
+            onClick={() => setLightMode((current) => !current)}
+          >
+            <Sun size={16} />
+          </Button>
+          {role === "owner" && (
+            <Button variant="outline" size="sm" onClick={() => navTo("owner")}>
+              <ShieldCheck size={14} />
+              Owner desk
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Sign out"
+            title="Sign out"
+            onClick={logout}
+          >
+            <LogOut size={16} />
+          </Button>
         </div>
       </header>
 
@@ -393,7 +502,17 @@ function AppPage() {
           <p className="app-rail-title">Bar ledger</p>
           {visibleTabs.map((item) => {
             const Icon = item.icon;
-            return <Button key={item.id} variant={activeTab === item.id ? "secondary" : "ghost"} className="app-nav-button" onClick={() => navTo(item.id)}><Icon size={16} />{item.label}</Button>;
+            return (
+              <Button
+                key={item.id}
+                variant={activeTab === item.id ? "secondary" : "ghost"}
+                className="app-nav-button"
+                onClick={() => navTo(item.id)}
+              >
+                <Icon size={16} />
+                {item.label}
+              </Button>
+            );
           })}
           <div className="section-block">
             <p className="metric-label">Signed in as</p>
@@ -403,52 +522,191 @@ function AppPage() {
         </aside>
 
         <main className="app-main">
-          {data.announcement && <div className="banner-line"><Bell size={16} /><span>{data.announcement.body}</span></div>}
-          {subscriptionStatus === "suspended" && <div className="banner-line banner-danger mt-3"><CreditCard size={16} /><span>New sales are paused until the subscription is renewed. Your saved ledger is still here.</span></div>}
-          {pendingSales.length > 0 && <div className="banner-line mt-3"><CloudOff size={16} /><span>{pendingSales.length} sale{pendingSales.length === 1 ? "" : "s"} still waiting to sync from this device.</span></div>}
+          {data.announcement && (
+            <div className="banner-line">
+              <Bell size={16} />
+              <span>{data.announcement.body}</span>
+            </div>
+          )}
+          {subscriptionStatus === "suspended" && (
+            <div className="banner-line banner-danger mt-3">
+              <CreditCard size={16} />
+              <span>
+                New sales are paused until the subscription is renewed. Your saved ledger is still
+                here.
+              </span>
+            </div>
+          )}
+          {pendingSales.length > 0 && (
+            <div className="banner-line mt-3">
+              <CloudOff size={16} />
+              <span>
+                {pendingSales.length} sale{pendingSales.length === 1 ? "" : "s"} still waiting to
+                sync from this device.
+              </span>
+            </div>
+          )}
 
           <div className="metric-grid metrics-three section-first">
-            <Metric label="Cash today" value={formatKes(collectedCash)} note={`${salesToday.filter((sale) => sale.pay === "cash" && sale.price > 0).length} sales`} />
-            <Metric label="M-Pesa today" value={formatKes(collectedMpesa)} note={`${salesToday.filter((sale) => sale.pay === "mpesa" && sale.price > 0).length} sales`} />
-            <Metric label="Debt outstanding" value={formatKes(debtOutstanding)} note={`${data.debts.filter((debt) => debt.amount > 0).length} customers`} />
+            <Metric
+              label="Cash today"
+              value={formatKes(collectedCash)}
+              note={`${salesToday.filter((sale) => sale.pay === "cash" && sale.price > 0).length} sales`}
+            />
+            <Metric
+              label="M-Pesa today"
+              value={formatKes(collectedMpesa)}
+              note={`${salesToday.filter((sale) => sale.pay === "mpesa" && sale.price > 0).length} sales`}
+            />
+            <Metric
+              label="Debt outstanding"
+              value={formatKes(debtOutstanding)}
+              note={`${data.debts.filter((debt) => debt.amount > 0).length} customers`}
+            />
           </div>
 
           <div className="page-heading">
-            <div><p className="eyebrow">{data.bar.name}</p><h1>{tabItems.find((item) => item.id === activeTab)?.label ?? "Overview"}</h1><p>{new Date().toLocaleDateString("en-KE", { weekday: "long", day: "numeric", month: "long" })}</p></div>
+            <div>
+              <p className="eyebrow">{data.bar.name}</p>
+              <h1>{tabItems.find((item) => item.id === activeTab)?.label ?? "Overview"}</h1>
+              <p>
+                {new Date().toLocaleDateString("en-KE", {
+                  weekday: "long",
+                  day: "numeric",
+                  month: "long",
+                })}
+              </p>
+            </div>
             <div className="button-row">
-              {currentShift ? <Button variant="outline" size="sm" onClick={() => setCloseShiftOpen((open) => !open)}><Minus size={14} />End shift</Button> : <Button variant="outline" size="sm" onClick={openShift} disabled={busy}><Plus size={14} />Start shift</Button>}
-              <Button variant="outline" size="sm" onClick={() => void refresh()} title="Refresh ledger"><RefreshCw size={14} />Refresh</Button>
+              {currentShift ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setCloseShiftOpen((open) => !open)}
+                >
+                  <Minus size={14} />
+                  End shift
+                </Button>
+              ) : (
+                <Button variant="outline" size="sm" onClick={openShift} disabled={busy}>
+                  <Plus size={14} />
+                  Start shift
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void refresh()}
+                title="Refresh ledger"
+              >
+                <RefreshCw size={14} />
+                Refresh
+              </Button>
             </div>
           </div>
-          {closeShiftOpen && currentShift && <form className="form-grid section-block" onSubmit={submitShiftClose}>
-            <p className="supporting-copy wide">Enter the till totals counted at handover.</p>
-            <Field label="Cash · KES"><Input type="number" min="0" value={closeCash} onChange={(event) => setCloseCash(event.target.value)} /></Field>
-            <Field label="M-Pesa · KES"><Input type="number" min="0" value={closeMpesa} onChange={(event) => setCloseMpesa(event.target.value)} /></Field>
-            <Field label="Debt · KES"><Input type="number" min="0" value={closeDebt} onChange={(event) => setCloseDebt(event.target.value)} /></Field>
-            <div className="wide button-row"><Button type="submit" disabled={busy}>Save handover</Button><Button type="button" variant="outline" onClick={() => setCloseShiftOpen(false)}>Cancel</Button></div>
-          </form>}
-          {notice && <div className="inline-message success mb-4" role="status">{notice}</div>}
+          {closeShiftOpen && currentShift && (
+            <form className="form-grid section-block" onSubmit={submitShiftClose}>
+              <p className="supporting-copy wide">Enter the till totals counted at handover.</p>
+              <Field label="Cash · KES">
+                <Input
+                  type="number"
+                  min="0"
+                  value={closeCash}
+                  onChange={(event) => setCloseCash(event.target.value)}
+                />
+              </Field>
+              <Field label="M-Pesa · KES">
+                <Input
+                  type="number"
+                  min="0"
+                  value={closeMpesa}
+                  onChange={(event) => setCloseMpesa(event.target.value)}
+                />
+              </Field>
+              <Field label="Debt · KES">
+                <Input
+                  type="number"
+                  min="0"
+                  value={closeDebt}
+                  onChange={(event) => setCloseDebt(event.target.value)}
+                />
+              </Field>
+              <div className="wide button-row">
+                <Button type="submit" disabled={busy}>
+                  Save handover
+                </Button>
+                <Button type="button" variant="outline" onClick={() => setCloseShiftOpen(false)}>
+                  Cancel
+                </Button>
+              </div>
+            </form>
+          )}
+          {notice && (
+            <div className="inline-message success mb-4" role="status">
+              {notice}
+            </div>
+          )}
 
-          {activeTab === "overview" && <OverviewView data={data} salesToday={salesToday} onNavigate={navTo} />}
-          {activeTab === "counter" && <CounterView data={data} round={round} setRound={setRound} roundId={roundId} setRoundId={setRoundId} payment={payment} setPayment={setPayment} customer={customer} setCustomer={setCustomer} onCharge={chargeRound} busy={busy} />}
+          {activeTab === "overview" && (
+            <OverviewView data={data} salesToday={salesToday} onNavigate={navTo} />
+          )}
+          {activeTab === "counter" && (
+            <CounterView
+              data={data}
+              round={round}
+              setRound={setRound}
+              roundId={roundId}
+              setRoundId={setRoundId}
+              payment={payment}
+              setPayment={setPayment}
+              customer={customer}
+              setCustomer={setCustomer}
+              onCharge={chargeRound}
+              busy={busy}
+            />
+          )}
           {activeTab === "stock" && <StockView data={data} role={role} onRefresh={refresh} />}
           {activeTab === "debts" && <DebtsView data={data} onRefresh={refresh} />}
           {activeTab === "history" && <HistoryView data={data} onRefresh={refresh} />}
-          {activeTab === "owner" && role === "owner" && <OwnerDesk data={data} onRefresh={refresh} />}
+          {activeTab === "owner" && role === "owner" && (
+            <OwnerDesk data={data} onRefresh={refresh} />
+          )}
         </main>
       </div>
 
-      {activeTab === "counter" && round.length > 0 && <div className="checkout-dock" role="region" aria-label="Current round">
-        <div className="checkout-dock-summary"><span className="metric-label">Current round</span><strong>{roundItems} item{roundItems === 1 ? "" : "s"}</strong></div>
-        <strong className="checkout-dock-total">{formatKes(roundTotal)}</strong>
-        <Button onClick={chargeRound} disabled={busy}><ArrowRight size={16} />{busy ? "Recording…" : "Charge round"}</Button>
-      </div>}
+      {activeTab === "counter" && round.length > 0 && (
+        <div className="checkout-dock" role="region" aria-label="Current round">
+          <div className="checkout-dock-summary">
+            <span className="metric-label">Current round</span>
+            <strong>
+              {roundItems} item{roundItems === 1 ? "" : "s"}
+            </strong>
+          </div>
+          <strong className="checkout-dock-total">{formatKes(roundTotal)}</strong>
+          <Button onClick={chargeRound} disabled={busy}>
+            <ArrowRight size={16} />
+            {busy ? "Recording…" : "Charge round"}
+          </Button>
+        </div>
+      )}
 
       <nav className="mobile-nav" aria-label="Mobile navigation">
-        {visibleTabs.filter((item) => item.id !== "owner").map((item) => {
-          const Icon = item.icon;
-          return <button key={item.id} type="button" aria-current={activeTab === item.id ? "page" : undefined} onClick={() => navTo(item.id)}><Icon /><span>{item.label}</span></button>;
-        })}
+        {visibleTabs
+          .filter((item) => item.id !== "owner")
+          .map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-current={activeTab === item.id ? "page" : undefined}
+                onClick={() => navTo(item.id)}
+              >
+                <Icon />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
       </nav>
     </div>
   );
@@ -475,27 +733,129 @@ function SetupAccount({
   const [payMode, setPayMode] = useState<"manual" | "stk">("manual");
   return (
     <main className="page-shell max-w-2xl py-12">
-      <div className="brand-lockup"><span className="brand-stamp"><Beer size={20} /></span><span><span className="brand-name">Kaunta</span><span className="brand-caption">Account setup</span></span></div>
+      <div className="brand-lockup">
+        <span className="brand-stamp">
+          <Beer size={20} />
+        </span>
+        <span>
+          <span className="brand-name">Kaunta</span>
+          <span className="brand-caption">Account setup</span>
+        </span>
+      </div>
       <section className="form-panel mt-6">
         <h1>Set up your place in the ledger</h1>
         <p>Start a new bar account or join an existing bar with its six-digit code.</p>
         <div className="form-fields">
-          <div className="form-switch"><button type="button" aria-pressed={tab === "owner"} onClick={() => setTab("owner")}>I own this bar</button><button type="button" aria-pressed={tab === "staff"} onClick={() => setTab("staff")}>I work here</button></div>
-          {tab === "owner" ? <form className="form-fields" onSubmit={(event) => { event.preventDefault(); void onMakeBar(name, plan, payMode); }}>
-            <Field label="Bar name"><Input value={name} onChange={(event) => setName(event.target.value)} required maxLength={60} /></Field>
-            <Field label="Monthly plan"><Select value={plan} onValueChange={(value) => setPlan(value as "small" | "club")}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="small">Small bar · KES 999/month</SelectItem><SelectItem value="club">Club · KES 1,999/month</SelectItem></SelectContent></Select></Field>
-            <Field label="Payment preference"><Select value={payMode} onValueChange={(value) => setPayMode(value as "manual" | "stk")}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="manual">Pay Bill + code</SelectItem><SelectItem value="stk">M-Pesa prompt</SelectItem></SelectContent></Select></Field>
-            <p className="field-help">Your seven-day trial starts when the bar is created.</p>
-            {notice && <p className="inline-message" role="status">{notice}</p>}
-            <Button type="submit" disabled={busy}>{busy ? "Setting up…" : "Create bar account"}<ArrowRight size={16} /></Button>
-          </form> : <form className="form-fields" onSubmit={(event) => { event.preventDefault(); void onJoinBar(code, name, phone); }}>
-            <Field label="Your name"><Input value={name} onChange={(event) => setName(event.target.value)} required maxLength={60} /></Field>
-            <Field label="Your phone number"><Input type="tel" value={phone} onChange={(event) => setPhone(event.target.value)} required placeholder="07xx xxx xxx" /></Field>
-            <Field label="Six-digit bar code"><Input inputMode="numeric" value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} required minLength={6} maxLength={6} /></Field>
-            <p className="field-help">Ask the owner for the bar code. You’ll keep using your verified email and password to sign in.</p>
-            {notice && <p className="inline-message" role="status">{notice}</p>}
-            <Button type="submit" disabled={busy}>{busy ? "Joining…" : "Join bar"}<ArrowRight size={16} /></Button>
-          </form>}
+          <div className="form-switch">
+            <button type="button" aria-pressed={tab === "owner"} onClick={() => setTab("owner")}>
+              I own this bar
+            </button>
+            <button type="button" aria-pressed={tab === "staff"} onClick={() => setTab("staff")}>
+              I work here
+            </button>
+          </div>
+          {tab === "owner" ? (
+            <form
+              className="form-fields"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void onMakeBar(name, plan, payMode);
+              }}
+            >
+              <Field label="Bar name">
+                <Input
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  required
+                  maxLength={60}
+                />
+              </Field>
+              <Field label="Monthly plan">
+                <Select value={plan} onValueChange={(value) => setPlan(value as "small" | "club")}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="small">Small bar · KES 999/month</SelectItem>
+                    <SelectItem value="club">Club · KES 1,999/month</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field label="Payment preference">
+                <Select
+                  value={payMode}
+                  onValueChange={(value) => setPayMode(value as "manual" | "stk")}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="manual">Pay Bill + code</SelectItem>
+                    <SelectItem value="stk">M-Pesa prompt</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+              <p className="field-help">Your seven-day trial starts when the bar is created.</p>
+              {notice && (
+                <p className="inline-message" role="status">
+                  {notice}
+                </p>
+              )}
+              <Button type="submit" disabled={busy}>
+                {busy ? "Setting up…" : "Create bar account"}
+                <ArrowRight size={16} />
+              </Button>
+            </form>
+          ) : (
+            <form
+              className="form-fields"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void onJoinBar(code, name, phone);
+              }}
+            >
+              <Field label="Your name">
+                <Input
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  required
+                  maxLength={60}
+                />
+              </Field>
+              <Field label="Your phone number">
+                <Input
+                  type="tel"
+                  value={phone}
+                  onChange={(event) => setPhone(event.target.value)}
+                  required
+                  placeholder="07xx xxx xxx"
+                />
+              </Field>
+              <Field label="Six-digit bar code">
+                <Input
+                  inputMode="numeric"
+                  value={code}
+                  onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                  required
+                  minLength={6}
+                  maxLength={6}
+                />
+              </Field>
+              <p className="field-help">
+                Ask the owner for the bar code. You’ll keep using your verified email and password
+                to sign in.
+              </p>
+              {notice && (
+                <p className="inline-message" role="status">
+                  {notice}
+                </p>
+              )}
+              <Button type="submit" disabled={busy}>
+                {busy ? "Joining…" : "Join bar"}
+                <ArrowRight size={16} />
+              </Button>
+            </form>
+          )}
         </div>
       </section>
     </main>
@@ -503,19 +863,39 @@ function SetupAccount({
 }
 
 function Metric({ label, value, note }: { label: string; value: string; note: string }) {
-  return <div className="metric"><p className="metric-label">{label}</p><p className="metric-value">{value}</p><p className="metric-note">{note}</p></div>;
+  return (
+    <div className="metric">
+      <p className="metric-label">{label}</p>
+      <p className="metric-value">{value}</p>
+      <p className="metric-note">{note}</p>
+    </div>
+  );
 }
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
-  return <div className="form-field"><label>{label}</label>{children}</div>;
+  return (
+    <div className="form-field">
+      <label>{label}</label>
+      {children}
+    </div>
+  );
 }
 
-function OverviewView({ data, salesToday, onNavigate }: { data: Dashboard; salesToday: Sale[]; onNavigate: (tab: Tab) => void }) {
+function OverviewView({
+  data,
+  salesToday,
+  onNavigate,
+}: {
+  data: Dashboard;
+  salesToday: Sale[];
+  onNavigate: (tab: Tab) => void;
+}) {
   const latest = salesToday.slice(0, 8);
   const topProducts = useMemo(() => {
     const sums = new Map<string, number>();
     salesToday.forEach((sale) => {
-      if (sale.price > 0 && sale.pay !== "owner") sums.set(sale.drink, (sums.get(sale.drink) ?? 0) + sale.price);
+      if (sale.price > 0 && sale.pay !== "owner")
+        sums.set(sale.drink, (sums.get(sale.drink) ?? 0) + sale.price);
     });
     return [...sums.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
   }, [salesToday]);
@@ -523,19 +903,85 @@ function OverviewView({ data, salesToday, onNavigate }: { data: Dashboard; sales
     <div className="content-columns">
       <section>
         <div className="section-block section-first">
-          <div className="section-head"><div><h2>Recent sales</h2><p>Latest activity from the counter</p></div><Button variant="ghost" size="sm" onClick={() => onNavigate("history")}>Full history<ArrowRight size={14} /></Button></div>
-          {latest.length === 0 ? <EmptyNote>No sales have been recorded today.</EmptyNote> : <div className="data-list">{latest.map((sale) => <SaleRow key={sale.id} sale={sale} drinks={data.drinks} />)}</div>}
+          <div className="section-head">
+            <div>
+              <h2>Recent sales</h2>
+              <p>Latest activity from the counter</p>
+            </div>
+            <Button variant="ghost" size="sm" onClick={() => onNavigate("history")}>
+              Full history
+              <ArrowRight size={14} />
+            </Button>
+          </div>
+          {latest.length === 0 ? (
+            <EmptyNote>No sales have been recorded today.</EmptyNote>
+          ) : (
+            <div className="data-list">
+              {latest.map((sale) => (
+                <SaleRow key={sale.id} sale={sale} drinks={data.drinks} />
+              ))}
+            </div>
+          )}
         </div>
       </section>
       <section>
         <div className="section-block section-first">
-          <div className="section-head"><div><h2>Top sellers</h2><p>Today by ledger value</p></div></div>
-          {topProducts.length === 0 ? <EmptyNote>Top products will appear after the first sale.</EmptyNote> : <div className="data-list">{topProducts.map(([id, amount], index) => <div className="data-row" key={id}><div className="data-row-main"><strong>{index + 1}. {data.drinks.find((drink) => drink.id === id)?.name ?? "Product"}</strong><span>Recorded today</span></div><div className="data-row-side"><strong>{formatKes(amount)}</strong></div></div>)}</div>}
+          <div className="section-head">
+            <div>
+              <h2>Top sellers</h2>
+              <p>Today by ledger value</p>
+            </div>
+          </div>
+          {topProducts.length === 0 ? (
+            <EmptyNote>Top products will appear after the first sale.</EmptyNote>
+          ) : (
+            <div className="data-list">
+              {topProducts.map(([id, amount], index) => (
+                <div className="data-row" key={id}>
+                  <div className="data-row-main">
+                    <strong>
+                      {index + 1}. {data.drinks.find((drink) => drink.id === id)?.name ?? "Product"}
+                    </strong>
+                    <span>Recorded today</span>
+                  </div>
+                  <div className="data-row-side">
+                    <strong>{formatKes(amount)}</strong>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
         <div className="section-block">
-          <div className="section-head"><div><h2>Stock watch</h2><p>Products running low</p></div><Button variant="ghost" size="sm" onClick={() => onNavigate("stock")}>Open stock<ArrowRight size={14} /></Button></div>
-          {data.drinks.filter((drink) => stockUnits(drink) <= 2).slice(0, 5).map((drink) => <div className="data-row" key={drink.id}><div className="data-row-main"><strong>{drink.name}</strong><span>{drink.keg ? "Keg" : drink.goods ? drink.unit || "Goods" : "Bottle"}</span></div><div className="data-row-side"><span className="status-chip warn">{stockUnits(drink).toFixed(drink.goods ? 1 : 0)} left</span></div></div>)}
-          {data.drinks.filter((drink) => stockUnits(drink) <= 2).length === 0 && <EmptyNote>Nothing is below two units.</EmptyNote>}
+          <div className="section-head">
+            <div>
+              <h2>Stock watch</h2>
+              <p>Products running low</p>
+            </div>
+            <Button variant="ghost" size="sm" onClick={() => onNavigate("stock")}>
+              Open stock
+              <ArrowRight size={14} />
+            </Button>
+          </div>
+          {data.drinks
+            .filter((drink) => stockUnits(drink) <= 2)
+            .slice(0, 5)
+            .map((drink) => (
+              <div className="data-row" key={drink.id}>
+                <div className="data-row-main">
+                  <strong>{drink.name}</strong>
+                  <span>{drink.keg ? "Keg" : drink.goods ? drink.unit || "Goods" : "Bottle"}</span>
+                </div>
+                <div className="data-row-side">
+                  <span className="status-chip warn">
+                    {stockUnits(drink).toFixed(drink.goods ? 1 : 0)} left
+                  </span>
+                </div>
+              </div>
+            ))}
+          {data.drinks.filter((drink) => stockUnits(drink) <= 2).length === 0 && (
+            <EmptyNote>Nothing is below two units.</EmptyNote>
+          )}
         </div>
       </section>
     </div>
@@ -555,13 +1001,17 @@ function portionOptions(drink: Drink): { value: string; label: string; price: nu
   }
   if (drink.goods === 1) {
     const options = [{ value: "unit", label: drink.unit || "Unit", price: drink.full_price }];
-    if (drink.shot_ml > 0 && drink.shot_price > 0) options.push({ value: "sub", label: drink.sub_unit || "Single", price: drink.shot_price });
+    if (drink.shot_ml > 0 && drink.shot_price > 0)
+      options.push({ value: "sub", label: drink.sub_unit || "Single", price: drink.shot_price });
     return options.filter((option) => option.price > 0);
   }
   const options = [{ value: "full", label: "Full", price: drink.full_price }];
-  if (drink.divisible === 1 && drink.half_price > 0) options.push({ value: "half", label: "Half", price: drink.half_price });
-  if (drink.divisible === 1 && drink.quarter_price > 0) options.push({ value: "quarter", label: "Quarter", price: drink.quarter_price });
-  if (drink.shot_ml > 0 && drink.shot_price > 0) options.push({ value: "shot", label: "Shot", price: drink.shot_price });
+  if (drink.divisible === 1 && drink.half_price > 0)
+    options.push({ value: "half", label: "Half", price: drink.half_price });
+  if (drink.divisible === 1 && drink.quarter_price > 0)
+    options.push({ value: "quarter", label: "Quarter", price: drink.quarter_price });
+  if (drink.shot_ml > 0 && drink.shot_price > 0)
+    options.push({ value: "shot", label: "Shot", price: drink.shot_price });
   return options.filter((option) => option.price > 0);
 }
 
@@ -597,7 +1047,9 @@ function CounterView({
   const chosen = data.drinks.find((drink) => drink.id === drinkId) ?? data.drinks[0];
   const options = chosen ? portionOptions(chosen) : [];
   const selectedPortion = options.find((option) => option.value === portion) ?? options[0];
-  const filtered = data.drinks.filter((drink) => drink.name.toLowerCase().includes(filter.toLowerCase()));
+  const filtered = data.drinks.filter((drink) =>
+    drink.name.toLowerCase().includes(filter.toLowerCase()),
+  );
   const favorites = useMemo(() => {
     const start = new Date();
     start.setHours(0, 0, 0, 0);
@@ -607,7 +1059,9 @@ function CounterView({
         sold.set(sale.drink, (sold.get(sale.drink) ?? 0) + sale.qty);
       }
     }
-    const bestSelling = [...sold.entries()].sort((first, second) => second[1] - first[1]).map(([id]) => id);
+    const bestSelling = [...sold.entries()]
+      .sort((first, second) => second[1] - first[1])
+      .map(([id]) => id);
     const ids = [...bestSelling, ...data.drinks.map((drink) => drink.id)];
     return [...new Set(ids)].slice(0, 5).flatMap((id) => {
       const drink = data.drinks.find((item) => item.id === id);
@@ -615,23 +1069,34 @@ function CounterView({
     });
   }, [data.drinks, data.recentSales]);
 
-  function addLine(drink: Drink, option: { value: string; label: string; price: number }, amount: number) {
+  function addLine(
+    drink: Drink,
+    option: { value: string; label: string; price: number },
+    amount: number,
+  ) {
     setRoundId(roundId || crypto.randomUUID());
     setRound((current) => {
-      const existing = current.find((line) => line.drinkId === drink.id && line.size === option.value);
+      const existing = current.find(
+        (line) => line.drinkId === drink.id && line.size === option.value,
+      );
       if (existing) {
-        return current.map((line) => line.operationId === existing.operationId
-          ? { ...line, quantity: line.quantity + amount }
-          : line);
+        return current.map((line) =>
+          line.operationId === existing.operationId
+            ? { ...line, quantity: line.quantity + amount }
+            : line,
+        );
       }
-      return [...current, {
-        operationId: crypto.randomUUID(),
-        drinkId: drink.id,
-        size: option.value,
-        quantity: amount,
-        unitPrice: option.price,
-        label: `${drink.name} · ${option.label}`,
-      }];
+      return [
+        ...current,
+        {
+          operationId: crypto.randomUUID(),
+          drinkId: drink.id,
+          size: option.value,
+          quantity: amount,
+          unitPrice: option.price,
+          label: `${drink.name} · ${option.label}`,
+        },
+      ];
     });
   }
 
@@ -645,9 +1110,18 @@ function CounterView({
     const drink = data.drinks.find((item) => item.id === line.drinkId);
     const option = drink ? portionOptions(drink).find((item) => item.value === value) : null;
     if (!drink || !option) return;
-    setRound((current) => current.map((item) => item.operationId === line.operationId
-      ? { ...item, size: option.value, unitPrice: option.price, label: `${drink.name} · ${option.label}` }
-      : item));
+    setRound((current) =>
+      current.map((item) =>
+        item.operationId === line.operationId
+          ? {
+              ...item,
+              size: option.value,
+              unitPrice: option.price,
+              label: `${drink.name} · ${option.label}`,
+            }
+          : item,
+      ),
+    );
   }
 
   const total = round.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
@@ -655,67 +1129,243 @@ function CounterView({
     <div className="content-columns">
       <section>
         <div className="section-block section-first">
-          <div className="section-head"><div><h2>Counter</h2><p>Popular today</p></div><Beer size={18} /></div>
-          {data.drinks.length === 0 ? <EmptyNote>Add products in Stock before recording sales.</EmptyNote> : <>
-            {favorites.length > 0 && <div className="counter-favorites" aria-label="Popular products">
-              {favorites.map((drink) => {
-                const drinkOptions = portionOptions(drink);
-                const standard = drinkOptions.find((option) => option.value === "full") ?? drinkOptions[0];
-                return standard ? <Button key={drink.id} className="favorite-sale-button flex-col items-start justify-center h-auto min-h-16 gap-1" variant="outline" onClick={() => addLine(drink, standard, 1)}>
-                  <span>{drink.name}</span><strong>{formatKes(standard.price)}</strong>
-                </Button> : null;
-              })}
-            </div>}
-            <Field label="Find product"><Input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Search the menu" /></Field>
-            <div className="button-row my-3">
-              {filtered.slice(0, 8).map((drink) => <Button key={drink.id} size="sm" variant={chosen?.id === drink.id ? "secondary" : "outline"} onClick={() => { setDrinkId(drink.id); setPortion(portionOptions(drink)[0]?.value ?? "full"); }}>{drink.name}</Button>)}
+          <div className="section-head">
+            <div>
+              <h2>Counter</h2>
+              <p>Popular today</p>
             </div>
-            {chosen && <div className="form-grid">
-              <Field label="Portion"><Select value={selectedPortion?.value ?? ""} onValueChange={setPortion}><SelectTrigger><SelectValue placeholder="Choose portion" /></SelectTrigger><SelectContent>{options.map((option) => <SelectItem key={option.value} value={option.value}>{option.label} · {formatKes(option.price)}</SelectItem>)}</SelectContent></Select></Field>
-              <Field label="Quantity"><Input type="number" min={1} max={100} value={quantity} onChange={(event) => setQuantity(Math.max(1, Number(event.target.value) || 1))} /></Field>
-              <div className="wide button-row"><Button type="button" onClick={addToRound} disabled={!selectedPortion}><Plus size={15} />Add to round</Button><span className="field-help">Stock on hand: {stockUnits(chosen).toLocaleString("en-KE", { maximumFractionDigits: 1 })} {chosen.keg ? "ml" : chosen.unit || "units"}</span></div>
-            </div>}
-          </>}
+            <Beer size={18} />
+          </div>
+          {data.drinks.length === 0 ? (
+            <EmptyNote>Add products in Stock before recording sales.</EmptyNote>
+          ) : (
+            <>
+              {favorites.length > 0 && (
+                <div className="counter-favorites" aria-label="Popular products">
+                  {favorites.map((drink) => {
+                    const drinkOptions = portionOptions(drink);
+                    const standard =
+                      drinkOptions.find((option) => option.value === "full") ?? drinkOptions[0];
+                    return standard ? (
+                      <Button
+                        key={drink.id}
+                        className="favorite-sale-button flex-col items-start justify-center h-auto min-h-16 gap-1"
+                        variant="outline"
+                        onClick={() => addLine(drink, standard, 1)}
+                      >
+                        <span>{drink.name}</span>
+                        <strong>{formatKes(standard.price)}</strong>
+                      </Button>
+                    ) : null;
+                  })}
+                </div>
+              )}
+              <Field label="Find product">
+                <Input
+                  value={filter}
+                  onChange={(event) => setFilter(event.target.value)}
+                  placeholder="Search the menu"
+                />
+              </Field>
+              <div className="button-row my-3">
+                {filtered.slice(0, 8).map((drink) => (
+                  <Button
+                    key={drink.id}
+                    size="sm"
+                    variant={chosen?.id === drink.id ? "secondary" : "outline"}
+                    onClick={() => {
+                      setDrinkId(drink.id);
+                      setPortion(portionOptions(drink)[0]?.value ?? "full");
+                    }}
+                  >
+                    {drink.name}
+                  </Button>
+                ))}
+              </div>
+              {chosen && (
+                <div className="form-grid">
+                  <Field label="Portion">
+                    <Select value={selectedPortion?.value ?? ""} onValueChange={setPortion}>
+                      <SelectTrigger>
+                        <SelectValue placeholder="Choose portion" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {options.map((option) => (
+                          <SelectItem key={option.value} value={option.value}>
+                            {option.label} · {formatKes(option.price)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                  <Field label="Quantity">
+                    <Input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={quantity}
+                      onChange={(event) =>
+                        setQuantity(Math.max(1, Number(event.target.value) || 1))
+                      }
+                    />
+                  </Field>
+                  <div className="wide button-row">
+                    <Button type="button" onClick={addToRound} disabled={!selectedPortion}>
+                      <Plus size={15} />
+                      Add to round
+                    </Button>
+                    <span className="field-help">
+                      Stock on hand:{" "}
+                      {stockUnits(chosen).toLocaleString("en-KE", { maximumFractionDigits: 1 })}{" "}
+                      {chosen.keg ? "ml" : chosen.unit || "units"}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
         </div>
       </section>
       <section>
         <div className="section-block section-first">
-          <div className="section-head"><div><h2>Current round</h2><p>{round.length} line{round.length === 1 ? "" : "s"}</p></div><strong>{formatKes(total)}</strong></div>
-          {round.length === 0 ? <EmptyNote>Add a drink or item to the round.</EmptyNote> : <div className="round-list">{round.map((line) => {
-            const drink = data.drinks.find((item) => item.id === line.drinkId);
-            const lineOptions = drink ? portionOptions(drink) : [];
-            return <div className="round-item" key={line.operationId}>
-              <div className="round-item-title"><strong>{line.label}</strong></div>
-              <Select value={line.size} onValueChange={(value) => changeLinePortion(line, value)}>
-                <SelectTrigger className="round-portion-trigger" aria-label={`Portion for ${line.label}`}><SelectValue /></SelectTrigger>
-                <SelectContent>{lineOptions.map((option) => <SelectItem key={option.value} value={option.value}>{option.label} · {formatKes(option.price)}</SelectItem>)}</SelectContent>
-              </Select>
-              <div className="quantity-stepper" aria-label={`Quantity ${line.quantity}`}>
-                <Button variant="ghost" size="icon" aria-label={`Decrease ${line.label}`} onClick={() => {
-                  const next = line.quantity > 1
-                    ? round.map((item) => item.operationId === line.operationId ? { ...item, quantity: item.quantity - 1 } : item)
-                    : round.filter((item) => item.operationId !== line.operationId);
-                  setRound(next);
-                  if (next.length === 0) setRoundId("");
-                }}><Minus size={14} /></Button>
-                <span>{line.quantity}</span>
-                <Button variant="ghost" size="icon" aria-label={`Increase ${line.label}`} onClick={() => setRound(round.map((item) => item.operationId === line.operationId ? { ...item, quantity: item.quantity + 1 } : item))}><Plus size={14} /></Button>
-              </div>
-              <strong className="round-line-total">{formatKes(line.unitPrice * line.quantity)}</strong>
-              <Button variant="ghost" size="icon" aria-label={`Remove ${line.label}`} onClick={() => { const next = round.filter((item) => item.operationId !== line.operationId); setRound(next); if (next.length === 0) setRoundId(""); }}><X size={14} /></Button>
-            </div>;
-          })}</div>}
-          {round.length > 0 && <div className="form-fields">
-            <Field label="Payment"><Select value={payment} onValueChange={(value) => setPayment(value as PaymentType)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="cash">Cash</SelectItem><SelectItem value="mpesa">M-Pesa</SelectItem><SelectItem value="deni">Customer debt</SelectItem>{data.role === "owner" && <SelectItem value="owner">Owner take</SelectItem>}</SelectContent></Select></Field>
-            {payment === "deni" && <Field label="Customer"><Input value={customer} onChange={(event) => setCustomer(event.target.value)} placeholder="Customer name" /></Field>}
-          </div>}
+          <div className="section-head">
+            <div>
+              <h2>Current round</h2>
+              <p>
+                {round.length} line{round.length === 1 ? "" : "s"}
+              </p>
+            </div>
+            <strong>{formatKes(total)}</strong>
+          </div>
+          {round.length === 0 ? (
+            <EmptyNote>Add a drink or item to the round.</EmptyNote>
+          ) : (
+            <div className="round-list">
+              {round.map((line) => {
+                const drink = data.drinks.find((item) => item.id === line.drinkId);
+                const lineOptions = drink ? portionOptions(drink) : [];
+                return (
+                  <div className="round-item" key={line.operationId}>
+                    <div className="round-item-title">
+                      <strong>{line.label}</strong>
+                    </div>
+                    <Select
+                      value={line.size}
+                      onValueChange={(value) => changeLinePortion(line, value)}
+                    >
+                      <SelectTrigger
+                        className="round-portion-trigger"
+                        aria-label={`Portion for ${line.label}`}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {lineOptions.map((option) => (
+                          <SelectItem key={option.value} value={option.value}>
+                            {option.label} · {formatKes(option.price)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <div className="quantity-stepper" aria-label={`Quantity ${line.quantity}`}>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Decrease ${line.label}`}
+                        onClick={() => {
+                          const next =
+                            line.quantity > 1
+                              ? round.map((item) =>
+                                  item.operationId === line.operationId
+                                    ? { ...item, quantity: item.quantity - 1 }
+                                    : item,
+                                )
+                              : round.filter((item) => item.operationId !== line.operationId);
+                          setRound(next);
+                          if (next.length === 0) setRoundId("");
+                        }}
+                      >
+                        <Minus size={14} />
+                      </Button>
+                      <span>{line.quantity}</span>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Increase ${line.label}`}
+                        onClick={() =>
+                          setRound(
+                            round.map((item) =>
+                              item.operationId === line.operationId
+                                ? { ...item, quantity: item.quantity + 1 }
+                                : item,
+                            ),
+                          )
+                        }
+                      >
+                        <Plus size={14} />
+                      </Button>
+                    </div>
+                    <strong className="round-line-total">
+                      {formatKes(line.unitPrice * line.quantity)}
+                    </strong>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Remove ${line.label}`}
+                      onClick={() => {
+                        const next = round.filter((item) => item.operationId !== line.operationId);
+                        setRound(next);
+                        if (next.length === 0) setRoundId("");
+                      }}
+                    >
+                      <X size={14} />
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {round.length > 0 && (
+            <div className="form-fields">
+              <Field label="Payment">
+                <Select value={payment} onValueChange={(value) => setPayment(value as PaymentType)}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="cash">Cash</SelectItem>
+                    <SelectItem value="mpesa">M-Pesa</SelectItem>
+                    <SelectItem value="deni">Customer debt</SelectItem>
+                    {data.role === "owner" && <SelectItem value="owner">Owner take</SelectItem>}
+                  </SelectContent>
+                </Select>
+              </Field>
+              {payment === "deni" && (
+                <Field label="Customer">
+                  <Input
+                    value={customer}
+                    onChange={(event) => setCustomer(event.target.value)}
+                    placeholder="Customer name"
+                  />
+                </Field>
+              )}
+            </div>
+          )}
         </div>
       </section>
     </div>
   );
 }
 
-function StockView({ data, role, onRefresh }: { data: Dashboard; role: "owner" | "staff"; onRefresh: () => Promise<void> }) {
+function StockView({
+  data,
+  role,
+  onRefresh,
+}: {
+  data: Dashboard;
+  role: "owner" | "staff";
+  onRefresh: () => Promise<void>;
+}) {
   const saveDrinkFn = useServerFn(saveDrink);
   const removeDrinkFn = useServerFn(removeDrink);
   const restockFn = useServerFn(recordRestock);
@@ -757,7 +1407,9 @@ function StockView({ data, role, onRefresh }: { data: Dashboard; role: "owner" |
     if (!selected) return;
     setBusy(true);
     try {
-      await restockFn({ data: { drinkId: selected.id, quantity, note: "", operationId: crypto.randomUUID() } });
+      await restockFn({
+        data: { drinkId: selected.id, quantity, note: "", operationId: crypto.randomUUID() },
+      });
       setQuantity(1);
       setMessage("Stock received.");
       await onRefresh();
@@ -773,7 +1425,14 @@ function StockView({ data, role, onRefresh }: { data: Dashboard; role: "owner" |
     if (!selected) return;
     setBusy(true);
     try {
-      await wasteFn({ data: { drinkId: selected.id, quantity: wasteQuantity, note: "", operationId: crypto.randomUUID() } });
+      await wasteFn({
+        data: {
+          drinkId: selected.id,
+          quantity: wasteQuantity,
+          note: "",
+          operationId: crypto.randomUUID(),
+        },
+      });
       setWasteQuantity(1);
       setMessage("Stock loss recorded.");
       await onRefresh();
@@ -788,7 +1447,9 @@ function StockView({ data, role, onRefresh }: { data: Dashboard; role: "owner" |
     event.preventDefault();
     setBusy(true);
     try {
-      const counted = Object.fromEntries(data.drinks.map((drink) => [drink.id, Number(counts[drink.id] ?? stockUnits(drink))]));
+      const counted = Object.fromEntries(
+        data.drinks.map((drink) => [drink.id, Number(counts[drink.id] ?? stockUnits(drink))]),
+      );
       await stocktakeFn({ data: { counts: counted, note } });
       setMessage("Shelf count saved.");
       setNote("");
@@ -806,7 +1467,11 @@ function StockView({ data, role, onRefresh }: { data: Dashboard; role: "owner" |
     try {
       const quantity = action === "add" ? barrelQty : action === "set" ? targetBarrels : 0;
       await barrelFn({ data: { drinkId: selected.id, action, quantity } });
-      setMessage(action === "tap" ? "Next barrel tapped. Old leftover was recorded as waste." : "Sealed barrel count updated.");
+      setMessage(
+        action === "tap"
+          ? "Next barrel tapped. Old leftover was recorded as waste."
+          : "Sealed barrel count updated.",
+      );
       await onRefresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not update the barrel reserve.");
@@ -818,48 +1483,272 @@ function StockView({ data, role, onRefresh }: { data: Dashboard; role: "owner" |
   return (
     <>
       <div className="section-block section-first">
-        <div className="section-head"><div><h2>Products on hand</h2><p>Keep prices and available stock current</p></div>{role === "owner" && <Button size="sm" onClick={() => { setEditing(null); setShowForm((open) => !open); }}><PackagePlus size={15} />Add product</Button>}</div>
-        {showForm && role === "owner" && <ProductForm key={editing?.id ?? "new"} drink={editing} busy={busy} onCancel={() => { setShowForm(false); setEditing(null); }} onSave={submitProduct} />}
-        {message && <p className="inline-message success mb-3" role="status">{message}</p>}
-        {data.drinks.length === 0 ? <EmptyNote>No products yet. Add the first bottle, keg, or item.</EmptyNote> : <div className="data-list">{data.drinks.map((drink) => <div className="data-row" key={drink.id}><div className="data-row-main"><strong>{drink.name}</strong><span>{drink.keg ? "Keg" : drink.goods ? drink.unit || "Goods" : `${drink.size} ml bottle`} · {formatKes(drink.full_price)} {drink.goods ? "per unit" : "full"}</span></div><div className="data-row-side"><strong>{stockUnits(drink).toLocaleString("en-KE", { maximumFractionDigits: 1 })}</strong><span className="metric-note">{drink.keg ? "ml" : drink.unit || "units"}</span></div>{role === "owner" && <div className="button-row"><Button variant="ghost" size="icon" title="Edit product" aria-label={`Edit ${drink.name}`} onClick={() => { setEditing(drink); setShowForm(true); }}><FileText size={14} /></Button><Button variant="ghost" size="icon" title="Remove product" aria-label={`Remove ${drink.name}`} onClick={async () => { if (!window.confirm(`Remove ${drink.name} from the stock list?`)) return; await removeDrinkFn({ data: { id: drink.id } }); await onRefresh(); }}><X size={14} /></Button></div>}</div>)}</div>}
+        <div className="section-head">
+          <div>
+            <h2>Products on hand</h2>
+            <p>Keep prices and available stock current</p>
+          </div>
+          {role === "owner" && (
+            <Button
+              size="sm"
+              onClick={() => {
+                setEditing(null);
+                setShowForm((open) => !open);
+              }}
+            >
+              <PackagePlus size={15} />
+              Add product
+            </Button>
+          )}
+        </div>
+        {showForm && role === "owner" && (
+          <ProductForm
+            key={editing?.id ?? "new"}
+            drink={editing}
+            busy={busy}
+            onCancel={() => {
+              setShowForm(false);
+              setEditing(null);
+            }}
+            onSave={submitProduct}
+          />
+        )}
+        {message && (
+          <p className="inline-message success mb-3" role="status">
+            {message}
+          </p>
+        )}
+        {data.drinks.length === 0 ? (
+          <EmptyNote>No products yet. Add the first bottle, keg, or item.</EmptyNote>
+        ) : (
+          <div className="data-list">
+            {data.drinks.map((drink) => (
+              <div className="data-row" key={drink.id}>
+                <div className="data-row-main">
+                  <strong>{drink.name}</strong>
+                  <span>
+                    {drink.keg
+                      ? "Keg"
+                      : drink.goods
+                        ? drink.unit || "Goods"
+                        : `${drink.size} ml bottle`}{" "}
+                    · {formatKes(drink.full_price)} {drink.goods ? "per unit" : "full"}
+                  </span>
+                </div>
+                <div className="data-row-side">
+                  <strong>
+                    {stockUnits(drink).toLocaleString("en-KE", { maximumFractionDigits: 1 })}
+                  </strong>
+                  <span className="metric-note">{drink.keg ? "ml" : drink.unit || "units"}</span>
+                </div>
+                {role === "owner" && (
+                  <div className="button-row">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      title="Edit product"
+                      aria-label={`Edit ${drink.name}`}
+                      onClick={() => {
+                        setEditing(drink);
+                        setShowForm(true);
+                      }}
+                    >
+                      <FileText size={14} />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      title="Remove product"
+                      aria-label={`Remove ${drink.name}`}
+                      onClick={async () => {
+                        if (!window.confirm(`Remove ${drink.name} from the stock list?`)) return;
+                        await removeDrinkFn({ data: { id: drink.id } });
+                        await onRefresh();
+                      }}
+                    >
+                      <X size={14} />
+                    </Button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
-      {data.drinks.length > 0 && <div className="content-columns">
-        <section className="section-block">
-          <div className="section-head"><div><h2>Receive stock</h2><p>Add stock to the ledger</p></div></div>
-          <form className="form-fields" onSubmit={submitRestock}>
-            <Field label="Product"><Select value={selected?.id ?? ""} onValueChange={setSelectedId}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{data.drinks.map((drink) => <SelectItem key={drink.id} value={drink.id}>{drink.name}</SelectItem>)}</SelectContent></Select></Field>
-            <Field label={`Quantity · ${selected?.keg ? "ml" : selected?.unit || "units"}`}><Input type="number" min="0.1" step="0.1" value={quantity} onChange={(event) => setQuantity(Number(event.target.value))} /></Field>
-            <Button type="submit" variant="outline" disabled={busy}><Plus size={14} />Receive stock</Button>
-          </form>
-        </section>
-        <section className="section-block">
-          <div className="section-head"><div><h2>Record waste</h2><p>Track spills or damaged stock</p></div></div>
-          <form className="form-fields" onSubmit={submitWaste}>
-            <Field label={`Quantity · ${selected?.keg ? "ml" : selected?.unit || "units"}`}><Input type="number" min="0.1" step="0.1" value={wasteQuantity} onChange={(event) => setWasteQuantity(Number(event.target.value))} /></Field>
-            <Button type="submit" variant="outline" disabled={busy}>Record stock loss</Button>
-          </form>
-        </section>
-      </div>}
-
-      {role === "owner" && selected?.keg === 1 && <div className="section-block">
-        <div className="section-head"><div><h2>Barrel reserve</h2><p>{selected.name} · {selected.barrel_ml.toLocaleString("en-KE")} ml per barrel</p></div><Boxes size={18} /></div>
-        <div className="form-grid">
-          <Field label="Sealed barrels to receive"><Input type="number" min="1" step="1" value={barrelQty} onChange={(event) => setBarrelQty(Math.max(1, Number(event.target.value) || 1))} /></Field>
-          <Field label="Set reserve count"><Input type="number" min="0" step="1" value={targetBarrels} onChange={(event) => setTargetBarrels(Math.max(0, Number(event.target.value) || 0))} /></Field>
-          <div className="wide button-row items-end"><Button variant="outline" disabled={busy || barrelQty < 1} onClick={() => void submitBarrels("add")}><Plus size={14} />Receive sealed</Button><Button variant="outline" disabled={busy} onClick={() => void submitBarrels("set")}>Set reserve to {targetBarrels}</Button><Button disabled={busy || selected.barrels < 1} onClick={() => void submitBarrels("tap")}>Tap next barrel</Button></div>
+      {data.drinks.length > 0 && (
+        <div className="content-columns">
+          <section className="section-block">
+            <div className="section-head">
+              <div>
+                <h2>Receive stock</h2>
+                <p>Add stock to the ledger</p>
+              </div>
+            </div>
+            <form className="form-fields" onSubmit={submitRestock}>
+              <Field label="Product">
+                <Select value={selected?.id ?? ""} onValueChange={setSelectedId}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {data.drinks.map((drink) => (
+                      <SelectItem key={drink.id} value={drink.id}>
+                        {drink.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field label={`Quantity · ${selected?.keg ? "ml" : selected?.unit || "units"}`}>
+                <Input
+                  type="number"
+                  min="0.1"
+                  step="0.1"
+                  value={quantity}
+                  onChange={(event) => setQuantity(Number(event.target.value))}
+                />
+              </Field>
+              <Button type="submit" variant="outline" disabled={busy}>
+                <Plus size={14} />
+                Receive stock
+              </Button>
+            </form>
+          </section>
+          <section className="section-block">
+            <div className="section-head">
+              <div>
+                <h2>Record waste</h2>
+                <p>Track spills or damaged stock</p>
+              </div>
+            </div>
+            <form className="form-fields" onSubmit={submitWaste}>
+              <Field label={`Quantity · ${selected?.keg ? "ml" : selected?.unit || "units"}`}>
+                <Input
+                  type="number"
+                  min="0.1"
+                  step="0.1"
+                  value={wasteQuantity}
+                  onChange={(event) => setWasteQuantity(Number(event.target.value))}
+                />
+              </Field>
+              <Button type="submit" variant="outline" disabled={busy}>
+                Record stock loss
+              </Button>
+            </form>
+          </section>
         </div>
-      </div>}
+      )}
 
-      {role === "owner" && data.drinks.length > 0 && <div className="section-block">
-        <div className="section-head"><div><h2>Count the shelf</h2><p>Save a physical count and reset available stock</p></div><ClipboardCheck size={18} /></div>
-        <form className="form-fields" onSubmit={submitTake}>
-          <div className="data-list">{data.drinks.map((drink) => <div className="data-row" key={drink.id}><div className="data-row-main"><strong>{drink.name}</strong><span>{drink.keg ? "Count the total ml" : drink.unit || "Count units"}</span></div><Input aria-label={`Count ${drink.name}`} className="max-w-32" type="number" min="0" step="0.1" value={counts[drink.id] ?? stockUnits(drink)} onChange={(event) => setCounts({ ...counts, [drink.id]: Number(event.target.value) })} /></div>)}</div>
-          <Field label="Note (optional)"><Input value={note} onChange={(event) => setNote(event.target.value)} maxLength={120} /></Field>
-          <Button type="submit" disabled={busy}><ClipboardCheck size={15} />Save shelf count</Button>
-        </form>
-        {data.stocktakes.slice(0, 4).map((take) => <div className="data-row" key={take.id}><div className="data-row-main"><strong>Shelf count</strong><span>{new Date(take.t).toLocaleString("en-KE")} · {take.by_name || "Owner"}</span></div><span className="metric-note">{take.note || "Saved"}</span></div>)}
-      </div>}
+      {role === "owner" && selected?.keg === 1 && (
+        <div className="section-block">
+          <div className="section-head">
+            <div>
+              <h2>Barrel reserve</h2>
+              <p>
+                {selected.name} · {selected.barrel_ml.toLocaleString("en-KE")} ml per barrel
+              </p>
+            </div>
+            <Boxes size={18} />
+          </div>
+          <div className="form-grid">
+            <Field label="Sealed barrels to receive">
+              <Input
+                type="number"
+                min="1"
+                step="1"
+                value={barrelQty}
+                onChange={(event) => setBarrelQty(Math.max(1, Number(event.target.value) || 1))}
+              />
+            </Field>
+            <Field label="Set reserve count">
+              <Input
+                type="number"
+                min="0"
+                step="1"
+                value={targetBarrels}
+                onChange={(event) => setTargetBarrels(Math.max(0, Number(event.target.value) || 0))}
+              />
+            </Field>
+            <div className="wide button-row items-end">
+              <Button
+                variant="outline"
+                disabled={busy || barrelQty < 1}
+                onClick={() => void submitBarrels("add")}
+              >
+                <Plus size={14} />
+                Receive sealed
+              </Button>
+              <Button variant="outline" disabled={busy} onClick={() => void submitBarrels("set")}>
+                Set reserve to {targetBarrels}
+              </Button>
+              <Button
+                disabled={busy || selected.barrels < 1}
+                onClick={() => void submitBarrels("tap")}
+              >
+                Tap next barrel
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {role === "owner" && data.drinks.length > 0 && (
+        <div className="section-block">
+          <div className="section-head">
+            <div>
+              <h2>Count the shelf</h2>
+              <p>Save a physical count and reset available stock</p>
+            </div>
+            <ClipboardCheck size={18} />
+          </div>
+          <form className="form-fields" onSubmit={submitTake}>
+            <div className="data-list">
+              {data.drinks.map((drink) => (
+                <div className="data-row" key={drink.id}>
+                  <div className="data-row-main">
+                    <strong>{drink.name}</strong>
+                    <span>{drink.keg ? "Count the total ml" : drink.unit || "Count units"}</span>
+                  </div>
+                  <Input
+                    aria-label={`Count ${drink.name}`}
+                    className="max-w-32"
+                    type="number"
+                    min="0"
+                    step="0.1"
+                    value={counts[drink.id] ?? stockUnits(drink)}
+                    onChange={(event) =>
+                      setCounts({ ...counts, [drink.id]: Number(event.target.value) })
+                    }
+                  />
+                </div>
+              ))}
+            </div>
+            <Field label="Note (optional)">
+              <Input
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+                maxLength={120}
+              />
+            </Field>
+            <Button type="submit" disabled={busy}>
+              <ClipboardCheck size={15} />
+              Save shelf count
+            </Button>
+          </form>
+          {data.stocktakes.slice(0, 4).map((take) => (
+            <div className="data-row" key={take.id}>
+              <div className="data-row-main">
+                <strong>Shelf count</strong>
+                <span>
+                  {new Date(take.t).toLocaleString("en-KE")} · {take.by_name || "Owner"}
+                </span>
+              </div>
+              <span className="metric-note">{take.note || "Saved"}</span>
+            </div>
+          ))}
+        </div>
+      )}
     </>
   );
 }
@@ -894,8 +1783,19 @@ function readCups(drink: Drink | null): CupOption[] {
   return values.length ? values : [{ label: "Glass", ml: 300, price: 0 }];
 }
 
-function ProductForm({ drink, busy, onCancel, onSave }: { drink: Drink | null; busy: boolean; onCancel: () => void; onSave: (values: ProductValues) => Promise<void> }) {
-  const category: ProductValues["category"] = drink?.keg === 1 ? "keg" : drink?.goods === 1 ? "goods" : "bottle";
+function ProductForm({
+  drink,
+  busy,
+  onCancel,
+  onSave,
+}: {
+  drink: Drink | null;
+  busy: boolean;
+  onCancel: () => void;
+  onSave: (values: ProductValues) => Promise<void>;
+}) {
+  const category: ProductValues["category"] =
+    drink?.keg === 1 ? "keg" : drink?.goods === 1 ? "goods" : "bottle";
   const [name, setName] = useState(drink?.name ?? "");
   const [type, setType] = useState<ProductValues["category"]>(category);
   const [size, setSize] = useState(drink?.size ?? 750);
@@ -904,35 +1804,247 @@ function ProductForm({ drink, busy, onCancel, onSave }: { drink: Drink | null; b
   const [quarterPrice, setQuarterPrice] = useState(drink?.quarter_price ?? 0);
   const [shotMl, setShotMl] = useState(drink?.shot_ml ?? 0);
   const [shotPrice, setShotPrice] = useState(drink?.shot_price ?? 0);
-  const [initialStock, setInitialStock] = useState(drink ? (drink.keg === 1 ? Math.max(0, drink.stock_ml - drink.barrels * drink.barrel_ml) : stockUnits(drink)) : 0);
+  const [initialStock, setInitialStock] = useState(
+    drink
+      ? drink.keg === 1
+        ? Math.max(0, drink.stock_ml - drink.barrels * drink.barrel_ml)
+        : stockUnits(drink)
+      : 0,
+  );
   const [barrels, setBarrels] = useState(drink?.barrels ?? 0);
   const [unit, setUnit] = useState(drink?.unit ?? "bottles");
   const [subUnit, setSubUnit] = useState(drink?.sub_unit ?? "");
   const [cups, setCups] = useState<CupOption[]>(readCups(drink));
 
   return (
-    <form className="section-block form-fields" onSubmit={(event) => { event.preventDefault(); void onSave({ name, category: type, size, fullPrice, halfPrice, quarterPrice, shotMl, shotPrice, initialStock, barrels, unit, subUnit, cups, divisible: true }); }}>
+    <form
+      className="section-block form-fields"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void onSave({
+          name,
+          category: type,
+          size,
+          fullPrice,
+          halfPrice,
+          quarterPrice,
+          shotMl,
+          shotPrice,
+          initialStock,
+          barrels,
+          unit,
+          subUnit,
+          cups,
+          divisible: true,
+        });
+      }}
+    >
       <div className="form-grid">
-        <Field label="Product name"><Input value={name} onChange={(event) => setName(event.target.value)} required maxLength={60} /></Field>
-        <Field label="Product type"><Select value={type} onValueChange={(value) => setType(value as ProductValues["category"])}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="bottle">Bottle</SelectItem><SelectItem value="goods">Pack or goods</SelectItem><SelectItem value="keg">Keg with cups</SelectItem></SelectContent></Select></Field>
-        <Field label={type === "goods" ? "Units per pack" : type === "keg" ? "Barrel size · ml" : "Bottle size · ml"}><Input type="number" min="1" step="1" value={size} onChange={(event) => setSize(Number(event.target.value))} /></Field>
-        <Field label={type === "goods" ? "Stock units" : type === "keg" ? "Active barrel remaining · ml" : "Bottles on hand"}><Input type="number" min="0" step="0.1" value={initialStock} onChange={(event) => setInitialStock(Number(event.target.value))} /></Field>
-        {type === "keg" && <Field label="Sealed barrels in reserve"><Input type="number" min="0" step="1" value={barrels} onChange={(event) => setBarrels(Math.max(0, Number(event.target.value) || 0))} /></Field>}
-        {type !== "keg" && <>
-          <Field label={type === "goods" ? "Unit label" : "Full price · KES"}><Input type={type === "goods" ? "text" : "number"} min={type === "goods" ? undefined : "0"} value={type === "goods" ? unit : fullPrice} onChange={(event) => type === "goods" ? setUnit(event.target.value) : setFullPrice(Number(event.target.value))} /></Field>
-          {type === "goods" ? <Field label="Sub-unit label (optional)"><Input value={subUnit} onChange={(event) => setSubUnit(event.target.value)} /></Field> : <>
-            <Field label="Half · KES"><Input type="number" min="0" value={halfPrice} onChange={(event) => setHalfPrice(Number(event.target.value))} /></Field>
-            <Field label="Quarter · KES"><Input type="number" min="0" value={quarterPrice} onChange={(event) => setQuarterPrice(Number(event.target.value))} /></Field>
-          </>}
-          <Field label="Shot size · ml (optional)"><Input type="number" min="0" value={shotMl} onChange={(event) => setShotMl(Number(event.target.value))} /></Field>
-          <Field label="Shot price · KES"><Input type="number" min="0" value={shotPrice} onChange={(event) => setShotPrice(Number(event.target.value))} /></Field>
-        </>}
-        {type === "keg" && <div className="wide form-fields">
-          <div className="section-head"><div><h3>Cup sizes</h3><p>Each cup has its own pour and price.</p></div><Button type="button" variant="outline" size="sm" onClick={() => setCups([...cups, { label: "Cup", ml: 300, price: 0 }])}><Plus size={14} />Add cup</Button></div>
-          {cups.map((cup, index) => <div className="form-grid" key={`${index}-${cup.label}`}><Field label="Cup name"><Input value={cup.label} onChange={(event) => setCups(cups.map((item, i) => i === index ? { ...item, label: event.target.value } : item))} /></Field><Field label="Pour · ml"><Input type="number" min="1" value={cup.ml} onChange={(event) => setCups(cups.map((item, i) => i === index ? { ...item, ml: Number(event.target.value) } : item))} /></Field><Field label="Price · KES"><Input type="number" min="0" value={cup.price} onChange={(event) => setCups(cups.map((item, i) => i === index ? { ...item, price: Number(event.target.value) } : item))} /></Field><Button type="button" variant="ghost" size="icon" aria-label="Remove cup size" onClick={() => setCups(cups.filter((_, i) => i !== index))}><X size={14} /></Button></div>)}
-        </div>}
+        <Field label="Product name">
+          <Input
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            required
+            maxLength={60}
+          />
+        </Field>
+        <Field label="Product type">
+          <Select
+            value={type}
+            onValueChange={(value) => setType(value as ProductValues["category"])}
+          >
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="bottle">Bottle</SelectItem>
+              <SelectItem value="goods">Pack or goods</SelectItem>
+              <SelectItem value="keg">Keg with cups</SelectItem>
+            </SelectContent>
+          </Select>
+        </Field>
+        <Field
+          label={
+            type === "goods"
+              ? "Units per pack"
+              : type === "keg"
+                ? "Barrel size · ml"
+                : "Bottle size · ml"
+          }
+        >
+          <Input
+            type="number"
+            min="1"
+            step="1"
+            value={size}
+            onChange={(event) => setSize(Number(event.target.value))}
+          />
+        </Field>
+        <Field
+          label={
+            type === "goods"
+              ? "Stock units"
+              : type === "keg"
+                ? "Active barrel remaining · ml"
+                : "Bottles on hand"
+          }
+        >
+          <Input
+            type="number"
+            min="0"
+            step="0.1"
+            value={initialStock}
+            onChange={(event) => setInitialStock(Number(event.target.value))}
+          />
+        </Field>
+        {type === "keg" && (
+          <Field label="Sealed barrels in reserve">
+            <Input
+              type="number"
+              min="0"
+              step="1"
+              value={barrels}
+              onChange={(event) => setBarrels(Math.max(0, Number(event.target.value) || 0))}
+            />
+          </Field>
+        )}
+        {type !== "keg" && (
+          <>
+            <Field label={type === "goods" ? "Unit label" : "Full price · KES"}>
+              <Input
+                type={type === "goods" ? "text" : "number"}
+                min={type === "goods" ? undefined : "0"}
+                value={type === "goods" ? unit : fullPrice}
+                onChange={(event) =>
+                  type === "goods"
+                    ? setUnit(event.target.value)
+                    : setFullPrice(Number(event.target.value))
+                }
+              />
+            </Field>
+            {type === "goods" ? (
+              <Field label="Sub-unit label (optional)">
+                <Input value={subUnit} onChange={(event) => setSubUnit(event.target.value)} />
+              </Field>
+            ) : (
+              <>
+                <Field label="Half · KES">
+                  <Input
+                    type="number"
+                    min="0"
+                    value={halfPrice}
+                    onChange={(event) => setHalfPrice(Number(event.target.value))}
+                  />
+                </Field>
+                <Field label="Quarter · KES">
+                  <Input
+                    type="number"
+                    min="0"
+                    value={quarterPrice}
+                    onChange={(event) => setQuarterPrice(Number(event.target.value))}
+                  />
+                </Field>
+              </>
+            )}
+            <Field label="Shot size · ml (optional)">
+              <Input
+                type="number"
+                min="0"
+                value={shotMl}
+                onChange={(event) => setShotMl(Number(event.target.value))}
+              />
+            </Field>
+            <Field label="Shot price · KES">
+              <Input
+                type="number"
+                min="0"
+                value={shotPrice}
+                onChange={(event) => setShotPrice(Number(event.target.value))}
+              />
+            </Field>
+          </>
+        )}
+        {type === "keg" && (
+          <div className="wide form-fields">
+            <div className="section-head">
+              <div>
+                <h3>Cup sizes</h3>
+                <p>Each cup has its own pour and price.</p>
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setCups([...cups, { label: "Cup", ml: 300, price: 0 }])}
+              >
+                <Plus size={14} />
+                Add cup
+              </Button>
+            </div>
+            {cups.map((cup, index) => (
+              <div className="form-grid" key={`${index}-${cup.label}`}>
+                <Field label="Cup name">
+                  <Input
+                    value={cup.label}
+                    onChange={(event) =>
+                      setCups(
+                        cups.map((item, i) =>
+                          i === index ? { ...item, label: event.target.value } : item,
+                        ),
+                      )
+                    }
+                  />
+                </Field>
+                <Field label="Pour · ml">
+                  <Input
+                    type="number"
+                    min="1"
+                    value={cup.ml}
+                    onChange={(event) =>
+                      setCups(
+                        cups.map((item, i) =>
+                          i === index ? { ...item, ml: Number(event.target.value) } : item,
+                        ),
+                      )
+                    }
+                  />
+                </Field>
+                <Field label="Price · KES">
+                  <Input
+                    type="number"
+                    min="0"
+                    value={cup.price}
+                    onChange={(event) =>
+                      setCups(
+                        cups.map((item, i) =>
+                          i === index ? { ...item, price: Number(event.target.value) } : item,
+                        ),
+                      )
+                    }
+                  />
+                </Field>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Remove cup size"
+                  onClick={() => setCups(cups.filter((_, i) => i !== index))}
+                >
+                  <X size={14} />
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
-      <div className="button-row"><Button type="submit" disabled={busy}>{busy ? "Saving…" : drink ? "Save changes" : "Add product"}</Button><Button type="button" variant="outline" onClick={onCancel}>Cancel</Button></div>
+      <div className="button-row">
+        <Button type="submit" disabled={busy}>
+          {busy ? "Saving…" : drink ? "Save changes" : "Add product"}
+        </Button>
+        <Button type="button" variant="outline" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
     </form>
   );
 }
@@ -962,17 +2074,79 @@ function DebtsView({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
   return (
     <div className="content-columns">
       <section className="section-block section-first">
-        <div className="section-head"><div><h2>Customer balances</h2><p>Outstanding debt by customer</p></div><strong>{formatKes(data.debts.reduce((sum, debt) => sum + debt.amount, 0))}</strong></div>
-        {data.debts.filter((debt) => debt.amount > 0).length === 0 ? <EmptyNote>No customer debts are outstanding.</EmptyNote> : <div className="data-list">{data.debts.filter((debt) => debt.amount > 0).map((debt) => <div className="data-row" key={debt.name}><div className="data-row-main"><strong>{debt.name}</strong><span>Customer account</span></div><div className="data-row-side"><strong className="price-highlight">{formatKes(debt.amount)}</strong></div></div>)}</div>}
+        <div className="section-head">
+          <div>
+            <h2>Customer balances</h2>
+            <p>Outstanding debt by customer</p>
+          </div>
+          <strong>{formatKes(data.debts.reduce((sum, debt) => sum + debt.amount, 0))}</strong>
+        </div>
+        {data.debts.filter((debt) => debt.amount > 0).length === 0 ? (
+          <EmptyNote>No customer debts are outstanding.</EmptyNote>
+        ) : (
+          <div className="data-list">
+            {data.debts
+              .filter((debt) => debt.amount > 0)
+              .map((debt) => (
+                <div className="data-row" key={debt.name}>
+                  <div className="data-row-main">
+                    <strong>{debt.name}</strong>
+                    <span>Customer account</span>
+                  </div>
+                  <div className="data-row-side">
+                    <strong className="price-highlight">{formatKes(debt.amount)}</strong>
+                  </div>
+                </div>
+              ))}
+          </div>
+        )}
       </section>
       <section className="section-block section-first">
-        <div className="section-head"><div><h2>Update a balance</h2><p>Record new debt or a customer payment</p></div></div>
+        <div className="section-head">
+          <div>
+            <h2>Update a balance</h2>
+            <p>Record new debt or a customer payment</p>
+          </div>
+        </div>
         <form className="form-fields" onSubmit={submit}>
-          <div className="form-switch"><button type="button" aria-pressed={action === "add"} onClick={() => setAction("add")}>Add debt</button><button type="button" aria-pressed={action === "payment"} onClick={() => setAction("payment")}>Payment received</button></div>
-          <Field label="Customer"><Input value={name} onChange={(event) => setName(event.target.value)} required maxLength={60} /></Field>
-          <Field label="Amount · KES"><Input value={amount} onChange={(event) => setAmount(event.target.value)} required type="number" min="1" step="1" /></Field>
-          {message && <p className="inline-message success" role="status">{message}</p>}
-          <Button type="submit" disabled={busy}>{busy ? "Saving…" : action === "add" ? "Add to debt" : "Record payment"}</Button>
+          <div className="form-switch">
+            <button type="button" aria-pressed={action === "add"} onClick={() => setAction("add")}>
+              Add debt
+            </button>
+            <button
+              type="button"
+              aria-pressed={action === "payment"}
+              onClick={() => setAction("payment")}
+            >
+              Payment received
+            </button>
+          </div>
+          <Field label="Customer">
+            <Input
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              required
+              maxLength={60}
+            />
+          </Field>
+          <Field label="Amount · KES">
+            <Input
+              value={amount}
+              onChange={(event) => setAmount(event.target.value)}
+              required
+              type="number"
+              min="1"
+              step="1"
+            />
+          </Field>
+          {message && (
+            <p className="inline-message success" role="status">
+              {message}
+            </p>
+          )}
+          <Button type="submit" disabled={busy}>
+            {busy ? "Saving…" : action === "add" ? "Add to debt" : "Record payment"}
+          </Button>
         </form>
       </section>
     </div>
@@ -1002,8 +2176,23 @@ function HistoryView({ data, onRefresh }: { data: Dashboard; onRefresh: () => Pr
 
   async function exportCsv() {
     const header = ["Time", "Product", "Size", "Qty", "KES", "Payment", "Customer", "Staff"];
-    const lines = rows.map((sale) => [new Date(sale.t).toISOString(), data.drinks.find((drink) => drink.id === sale.drink)?.name ?? sale.drink, sale.size, sale.qty, sale.price, sale.pay, sale.who, sale.staff].map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(","));
-    const blob = new Blob([[header.join(","), ...lines].join("\n")], { type: "text/csv;charset=utf-8" });
+    const lines = rows.map((sale) =>
+      [
+        new Date(sale.t).toISOString(),
+        data.drinks.find((drink) => drink.id === sale.drink)?.name ?? sale.drink,
+        sale.size,
+        sale.qty,
+        sale.price,
+        sale.pay,
+        sale.who,
+        sale.staff,
+      ]
+        .map((cell) => `"${String(cell).replaceAll('"', '""')}"`)
+        .join(","),
+    );
+    const blob = new Blob([[header.join(","), ...lines].join("\n")], {
+      type: "text/csv;charset=utf-8",
+    });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
@@ -1014,9 +2203,86 @@ function HistoryView({ data, onRefresh }: { data: Dashboard; onRefresh: () => Pr
 
   return (
     <section className="section-block section-first">
-      <div className="section-head"><div><h2>Ledger history</h2><p>Recent transactions from this bar</p></div><div className="button-row"><Button variant="outline" size="sm" onClick={loadToday}><RefreshCw size={14} />Today</Button><Button variant="outline" size="sm" onClick={exportCsv}><ArrowDownToLine size={14} />Download CSV</Button></div></div>
-      {message && <p className="inline-message" role="status">{message}</p>}
-      <div className="data-list">{rows.filter((sale) => !sale.drink.startsWith("_")).length === 0 ? <EmptyNote>No sales in this period.</EmptyNote> : rows.filter((sale) => !sale.drink.startsWith("_")).map((sale) => <div className="data-row" key={sale.id}><div className="data-row-main"><strong>{data.drinks.find((drink) => drink.id === sale.drink)?.name ?? sale.drink}{sale.price < 0 ? " · Returned" : ""}</strong><span>{new Date(sale.t).toLocaleString("en-KE")} · {sale.staff || "Staff"} · {sale.size} × {sale.qty}</span></div><div className="data-row-side"><strong>{formatKes(Math.abs(sale.price))}</strong><span className="metric-note">{sale.pay === "mpesa" ? "M-Pesa" : sale.pay === "deni" ? "Debt" : sale.pay === "owner" ? "Owner" : "Cash"}</span></div>{sale.price > 0 && sale.reverses_id === null && <Button variant="ghost" size="icon" disabled={busyId === sale.id} aria-label={`Return ${data.drinks.find((drink) => drink.id === sale.drink)?.name ?? "sale"}`} onClick={async () => { if (!window.confirm("Return this sale and restore its stock?")) return; setBusyId(sale.id); try { await returnFn({ data: { saleId: sale.id } }); await onRefresh(); setMessage("Sale returned and stock restored."); } catch (error) { setMessage(error instanceof Error ? error.message : "Could not return this sale."); } finally { setBusyId(null); } }}><RotateCcw size={14} /></Button>}</div>)}</div>
+      <div className="section-head">
+        <div>
+          <h2>Ledger history</h2>
+          <p>Recent transactions from this bar</p>
+        </div>
+        <div className="button-row">
+          <Button variant="outline" size="sm" onClick={loadToday}>
+            <RefreshCw size={14} />
+            Today
+          </Button>
+          <Button variant="outline" size="sm" onClick={exportCsv}>
+            <ArrowDownToLine size={14} />
+            Download CSV
+          </Button>
+        </div>
+      </div>
+      {message && (
+        <p className="inline-message" role="status">
+          {message}
+        </p>
+      )}
+      <div className="data-list">
+        {rows.filter((sale) => !sale.drink.startsWith("_")).length === 0 ? (
+          <EmptyNote>No sales in this period.</EmptyNote>
+        ) : (
+          rows
+            .filter((sale) => !sale.drink.startsWith("_"))
+            .map((sale) => (
+              <div className="data-row" key={sale.id}>
+                <div className="data-row-main">
+                  <strong>
+                    {data.drinks.find((drink) => drink.id === sale.drink)?.name ?? sale.drink}
+                    {sale.price < 0 ? " · Returned" : ""}
+                  </strong>
+                  <span>
+                    {new Date(sale.t).toLocaleString("en-KE")} · {sale.staff || "Staff"} ·{" "}
+                    {sale.size} × {sale.qty}
+                  </span>
+                </div>
+                <div className="data-row-side">
+                  <strong>{formatKes(Math.abs(sale.price))}</strong>
+                  <span className="metric-note">
+                    {sale.pay === "mpesa"
+                      ? "M-Pesa"
+                      : sale.pay === "deni"
+                        ? "Debt"
+                        : sale.pay === "owner"
+                          ? "Owner"
+                          : "Cash"}
+                  </span>
+                </div>
+                {sale.price > 0 && sale.reverses_id === null && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    disabled={busyId === sale.id}
+                    aria-label={`Return ${data.drinks.find((drink) => drink.id === sale.drink)?.name ?? "sale"}`}
+                    onClick={async () => {
+                      if (!window.confirm("Return this sale and restore its stock?")) return;
+                      setBusyId(sale.id);
+                      try {
+                        await returnFn({ data: { saleId: sale.id } });
+                        await onRefresh();
+                        setMessage("Sale returned and stock restored.");
+                      } catch (error) {
+                        setMessage(
+                          error instanceof Error ? error.message : "Could not return this sale.",
+                        );
+                      } finally {
+                        setBusyId(null);
+                      }
+                    }}
+                  >
+                    <RotateCcw size={14} />
+                  </Button>
+                )}
+              </div>
+            ))
+        )}
+      </div>
     </section>
   );
 }
@@ -1045,11 +2311,20 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
   const [staffName, setStaffName] = useState("");
   const [staffPhone, setStaffPhone] = useState("");
   const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
-  const [plan, setPlan] = useState<"small" | "club">(data.subscription?.plan === "club" ? "club" : "small");
-  const [payMode, setPayMode] = useState<"manual" | "stk">(data.subscription?.pay_mode === "stk" ? "stk" : "manual");
+  const [plan, setPlan] = useState<"small" | "club">(
+    data.subscription?.plan === "club" ? "club" : "small",
+  );
+  const [payMode, setPayMode] = useState<"manual" | "stk">(
+    data.subscription?.pay_mode === "stk" ? "stk" : "manual",
+  );
   const [manualRef, setManualRef] = useState("");
   const [mpesaPhone, setMpesaPhone] = useState(data.profile.phone);
-  const [paymentInfo, setPaymentInfo] = useState<{ price: number; paybill: string; account: string; mode: string } | null>(null);
+  const [paymentInfo, setPaymentInfo] = useState<{
+    price: number;
+    paybill: string;
+    account: string;
+    mode: string;
+  } | null>(null);
   const [profileName, setProfileName] = useState(data.profile.full_name);
   const [profilePhone, setProfilePhone] = useState(data.profile.phone);
   const [barName, setBarName] = useState(data.bar?.name ?? "");
@@ -1058,19 +2333,38 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
   const [reportRows, setReportRows] = useState<Sale[]>([]);
   const [activeSection, setActiveSection] = useState<OwnerSection>("today");
   const today = new Date();
-  const [dateFrom, setDateFrom] = useState(new Date(today.getTime() - 6 * 86400000).toISOString().slice(0, 10));
+  const [dateFrom, setDateFrom] = useState(
+    new Date(today.getTime() - 6 * 86400000).toISOString().slice(0, 10),
+  );
   const [dateTo, setDateTo] = useState(today.toISOString().slice(0, 10));
 
-  useEffect(() => { void paymentInfoFn().then(setPaymentInfo).catch(() => setPaymentInfo(null)); }, [paymentInfoFn]);
+  useEffect(() => {
+    void paymentInfoFn()
+      .then(setPaymentInfo)
+      .catch(() => setPaymentInfo(null));
+  }, [paymentInfoFn]);
 
   async function addStaff(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
     try {
-      await staffFn({ data: { ...(editingStaffId ? { id: editingStaffId } : {}), name: staffName, phone: normalizeKenyanPhone(staffPhone) } });
-      setStaffName(""); setStaffPhone(""); setEditingStaffId(null); setMessage(editingStaffId ? "Employee details saved." : "Employee added to the roster."); await onRefresh();
-    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not save employee details."); }
-    finally { setBusy(false); }
+      await staffFn({
+        data: {
+          ...(editingStaffId ? { id: editingStaffId } : {}),
+          name: staffName,
+          phone: normalizeKenyanPhone(staffPhone),
+        },
+      });
+      setStaffName("");
+      setStaffPhone("");
+      setEditingStaffId(null);
+      setMessage(editingStaffId ? "Employee details saved." : "Employee added to the roster.");
+      await onRefresh();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not save employee details.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function saveBarName(event: FormEvent<HTMLFormElement>) {
@@ -1082,66 +2376,137 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
       await onRefresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not save the bar name.");
-    } finally { setBusy(false); }
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function savePlan(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setBusy(true); setMessage("");
-    try { await planFn({ data: { plan, payMode } }); setMessage("Subscription preference saved."); await onRefresh(); }
-    catch (error) { setMessage(error instanceof Error ? error.message : "Could not save the plan."); }
-    finally { setBusy(false); }
+    event.preventDefault();
+    setBusy(true);
+    setMessage("");
+    try {
+      await planFn({ data: { plan, payMode } });
+      setMessage("Subscription preference saved.");
+      await onRefresh();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not save the plan.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function confirmPayment(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setBusy(true); setMessage("");
-    try { await manualPaymentFn({ data: { reference: manualRef } }); setManualRef(""); setMessage("Payment recorded. The next 30 days are active."); await onRefresh(); }
-    catch (error) { setMessage(error instanceof Error ? error.message : "Could not confirm payment."); }
-    finally { setBusy(false); }
+    event.preventDefault();
+    setBusy(true);
+    setMessage("");
+    try {
+      await manualPaymentFn({ data: { reference: manualRef } });
+      setManualRef("");
+      setMessage("Payment recorded. The next 30 days are active.");
+      await onRefresh();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not confirm payment.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function runReport(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setBusy(true); setMessage("");
+    event.preventDefault();
+    setBusy(true);
+    setMessage("");
     try {
       const from = new Date(`${dateFrom}T00:00:00`).getTime();
       const until = new Date(`${dateTo}T23:59:59.999`).getTime();
       const rows = await salesReportFn({ data: { from, until } });
       setReportRows(rows.filter((sale) => !sale.drink.startsWith("_")));
-      setMessage(`Loaded ${rows.filter((sale) => !sale.drink.startsWith("_")).length} sale records.`);
-    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not load the report."); }
-    finally { setBusy(false); }
+      setMessage(
+        `Loaded ${rows.filter((sale) => !sale.drink.startsWith("_")).length} sale records.`,
+      );
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not load the report.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function downloadReport() {
     const rows = reportRows;
-    const lines = ["Time,Product,Portion,Quantity,Amount KES,Payment,Customer,Staff", ...rows.map((sale) => [new Date(sale.t).toISOString(), data.drinks.find((drink) => drink.id === sale.drink)?.name ?? sale.drink, sale.size, sale.qty, sale.price, sale.pay, sale.who, sale.staff].map((cell) => `"${String(cell).replaceAll('"', '""')}"`).join(","))];
-    const url = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" }));
-    const anchor = document.createElement("a"); anchor.href = url; anchor.download = `kaunta-report-${dateFrom}-${dateTo}.csv`; anchor.click(); URL.revokeObjectURL(url);
+    const lines = [
+      "Time,Product,Portion,Quantity,Amount KES,Payment,Customer,Staff",
+      ...rows.map((sale) =>
+        [
+          new Date(sale.t).toISOString(),
+          data.drinks.find((drink) => drink.id === sale.drink)?.name ?? sale.drink,
+          sale.size,
+          sale.qty,
+          sale.price,
+          sale.pay,
+          sale.who,
+          sale.staff,
+        ]
+          .map((cell) => `"${String(cell).replaceAll('"', '""')}"`)
+          .join(","),
+      ),
+    ];
+    const url = URL.createObjectURL(
+      new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" }),
+    );
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `kaunta-report-${dateFrom}-${dateTo}.csv`;
+    anchor.click();
+    URL.revokeObjectURL(url);
   }
 
-  const reportTotals = reportRows.reduce((totals, sale) => {
-    if (sale.pay in totals) totals[sale.pay as "cash" | "mpesa" | "deni"] += sale.price;
-    return totals;
-  }, { cash: 0, mpesa: 0, deni: 0 });
+  const reportTotals = reportRows.reduce(
+    (totals, sale) => {
+      if (sale.pay in totals) totals[sale.pay as "cash" | "mpesa" | "deni"] += sale.price;
+      return totals;
+    },
+    { cash: 0, mpesa: 0, deni: 0 },
+  );
   const reportFrom = new Date(`${dateFrom}T00:00:00`).getTime();
   const reportUntil = new Date(`${dateTo}T23:59:59.999`).getTime();
   const reportReturns = reportRows.filter((sale) => sale.price < 0).length;
-  const reportOwnerTakes = reportRows.filter((sale) => sale.pay === "owner" && sale.price > 0).reduce((sum, sale) => sum + sale.price, 0);
-  const reportRestocks = data.restocks.filter((item) => item.t >= reportFrom && item.t <= reportUntil).length;
-  const reportWaste = data.waste.filter((item) => item.t >= reportFrom && item.t <= reportUntil).length;
-  const reportCounts = data.stocktakes.filter((item) => item.t >= reportFrom && item.t <= reportUntil).length;
+  const reportOwnerTakes = reportRows
+    .filter((sale) => sale.pay === "owner" && sale.price > 0)
+    .reduce((sum, sale) => sum + sale.price, 0);
+  const reportRestocks = data.restocks.filter(
+    (item) => item.t >= reportFrom && item.t <= reportUntil,
+  ).length;
+  const reportWaste = data.waste.filter(
+    (item) => item.t >= reportFrom && item.t <= reportUntil,
+  ).length;
+  const reportCounts = data.stocktakes.filter(
+    (item) => item.t >= reportFrom && item.t <= reportUntil,
+  ).length;
   const lowStockDrinks = data.drinks.filter((drink) => stockUnits(drink) <= 2);
-  const orderedDrinks = [...data.drinks].sort((first, second) => stockUnits(first) - stockUnits(second));
+  const orderedDrinks = [...data.drinks].sort(
+    (first, second) => stockUnits(first) - stockUnits(second),
+  );
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
-  const todaySales = data.recentSales.filter((sale) => sale.t >= todayStart.getTime() && !sale.drink.startsWith("_"));
+  const todaySales = data.recentSales.filter(
+    (sale) => sale.t >= todayStart.getTime() && !sale.drink.startsWith("_"),
+  );
   const shiftSummaries = data.shifts.slice(0, 8).map((shift) => {
-    const shiftSales = data.recentSales.filter((sale) => sale.uid === shift.user_id && sale.t >= shift.open_at && (shift.close_at === null || sale.t <= shift.close_at) && !sale.drink.startsWith("_"));
+    const shiftSales = data.recentSales.filter(
+      (sale) =>
+        sale.uid === shift.user_id &&
+        sale.t >= shift.open_at &&
+        (shift.close_at === null || sale.t <= shift.close_at) &&
+        !sale.drink.startsWith("_"),
+    );
     return {
       shift,
       sales: shiftSales.filter((sale) => sale.price > 0 && sale.pay !== "owner").length,
       returns: shiftSales.filter((sale) => sale.price < 0).length,
       ownerTakes: shiftSales.filter((sale) => sale.price > 0 && sale.pay === "owner").length,
-      debt: shiftSales.filter((sale) => sale.price > 0 && sale.pay === "deni").reduce((sum, sale) => sum + sale.price, 0),
+      debt: shiftSales
+        .filter((sale) => sale.price > 0 && sale.pay === "deni")
+        .reduce((sum, sale) => sum + sale.price, 0),
     };
   });
 
@@ -1150,122 +2515,668 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
       <div className="owner-section-nav" aria-label="Owner desk sections">
         {ownerSectionItems.map((item) => {
           const Icon = item.icon;
-          return <Button key={item.id} type="button" variant={activeSection === item.id ? "secondary" : "ghost"} aria-pressed={activeSection === item.id} onClick={() => setActiveSection(item.id)}><Icon size={15} />{item.label}</Button>;
+          return (
+            <Button
+              key={item.id}
+              type="button"
+              variant={activeSection === item.id ? "secondary" : "ghost"}
+              aria-pressed={activeSection === item.id}
+              onClick={() => setActiveSection(item.id)}
+            >
+              <Icon size={15} />
+              {item.label}
+            </Button>
+          );
         })}
       </div>
-      {message && <p className="inline-message success mb-4" role="status">{message}</p>}
-      {activeSection === "today" && <section className="owner-pane">
-        <div className="metric-grid metrics-three section-first">
-          <Metric label="Open shifts" value={String(data.shifts.filter((shift) => shift.close_at === null).length)} note="Currently serving" />
-          <Metric label="Low stock" value={String(lowStockDrinks.length)} note="At or below two units" />
-          <Metric label="Owner takes" value={formatKes(todaySales.filter((sale) => sale.pay === "owner" && sale.price > 0).reduce((sum, sale) => sum + sale.price, 0))} note="Today" />
-        </div>
-        <div className="content-columns">
-          <section className="section-block section-first">
-            <div className="section-head"><div><h2>Recent activity</h2><p>Latest actions on this bar</p></div><Activity size={18} /></div>
-            {data.changes.length === 0 ? <EmptyNote>No activity has been recorded yet.</EmptyNote> : <div className="data-list">{data.changes.slice(0, 8).map((change) => <div className="data-row" key={change.seq}><div className="data-row-main"><strong>{change.type.replaceAll("_", " ")}</strong><span>{change.uname || "Team member"} · {new Date(change.created_at).toLocaleString("en-KE")}</span></div></div>)}</div>}
-          </section>
-          <section className="section-block section-first">
-            <div className="section-head"><div><h2>Recent shifts</h2><p>Returns, owner takes, and debt by operator</p></div><Users size={18} /></div>
-            {shiftSummaries.length === 0 ? <EmptyNote>Staff shifts will appear here after the first shift opens.</EmptyNote> : <div className="data-list">{shiftSummaries.map(({ shift, sales, returns, ownerTakes, debt }) => <div className="data-row" key={shift.id}><div className="data-row-main"><strong>{shift.user_name || "Team member"}</strong><span>{new Date(shift.open_at).toLocaleString("en-KE")} · {shift.close_at === null ? "Open shift" : "Closed"}</span><span>{sales} sales · {returns} returns · {ownerTakes} owner takes · {formatKes(debt)} debt</span></div></div>)}</div>}
-          </section>
-        </div>
-      </section>}
+      {message && (
+        <p className="inline-message success mb-4" role="status">
+          {message}
+        </p>
+      )}
+      {activeSection === "today" && (
+        <section className="owner-pane">
+          <div className="metric-grid metrics-three section-first">
+            <Metric
+              label="Open shifts"
+              value={String(data.shifts.filter((shift) => shift.close_at === null).length)}
+              note="Currently serving"
+            />
+            <Metric
+              label="Low stock"
+              value={String(lowStockDrinks.length)}
+              note="At or below two units"
+            />
+            <Metric
+              label="Owner takes"
+              value={formatKes(
+                todaySales
+                  .filter((sale) => sale.pay === "owner" && sale.price > 0)
+                  .reduce((sum, sale) => sum + sale.price, 0),
+              )}
+              note="Today"
+            />
+          </div>
+          <div className="content-columns">
+            <section className="section-block section-first">
+              <div className="section-head">
+                <div>
+                  <h2>Recent activity</h2>
+                  <p>Latest actions on this bar</p>
+                </div>
+                <Activity size={18} />
+              </div>
+              {data.changes.length === 0 ? (
+                <EmptyNote>No activity has been recorded yet.</EmptyNote>
+              ) : (
+                <div className="data-list">
+                  {data.changes.slice(0, 8).map((change) => (
+                    <div className="data-row" key={change.seq}>
+                      <div className="data-row-main">
+                        <strong>{change.type.replaceAll("_", " ")}</strong>
+                        <span>
+                          {change.uname || "Team member"} ·{" "}
+                          {new Date(change.created_at).toLocaleString("en-KE")}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+            <section className="section-block section-first">
+              <div className="section-head">
+                <div>
+                  <h2>Recent shifts</h2>
+                  <p>Returns, owner takes, and debt by operator</p>
+                </div>
+                <Users size={18} />
+              </div>
+              {shiftSummaries.length === 0 ? (
+                <EmptyNote>Staff shifts will appear here after the first shift opens.</EmptyNote>
+              ) : (
+                <div className="data-list">
+                  {shiftSummaries.map(({ shift, sales, returns, ownerTakes, debt }) => (
+                    <div className="data-row" key={shift.id}>
+                      <div className="data-row-main">
+                        <strong>{shift.user_name || "Team member"}</strong>
+                        <span>
+                          {new Date(shift.open_at).toLocaleString("en-KE")} ·{" "}
+                          {shift.close_at === null ? "Open shift" : "Closed"}
+                        </span>
+                        <span>
+                          {sales} sales · {returns} returns · {ownerTakes} owner takes ·{" "}
+                          {formatKes(debt)} debt
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        </section>
+      )}
 
-      {activeSection === "stock" && <section className="owner-pane">
-        <div className="metric-grid metrics-three section-first">
-          <Metric label="Products" value={String(data.drinks.length)} note="In the ledger" />
-          <Metric label="Low stock" value={String(lowStockDrinks.length)} note="At or below two units" />
-          <Metric label="Shelf counts" value={String(data.stocktakes.length)} note="Recent records" />
-        </div>
-        <div className="content-columns">
-          <section className="section-block section-first">
-            <div className="section-head"><div><h2>Stock watch</h2><p>Lowest quantities first</p></div><Boxes size={18} /></div>
-            {orderedDrinks.length === 0 ? <EmptyNote>Add the first bottle, keg, or item from Stock.</EmptyNote> : <div className="data-list">{orderedDrinks.map((drink) => <div className="data-row" key={drink.id}><div className="data-row-main"><strong>{drink.name}</strong><span>{drink.keg ? "Keg" : drink.goods ? drink.unit || "Goods" : `${drink.size} ml bottle`}</span></div><div className="data-row-side"><strong>{stockUnits(drink).toLocaleString("en-KE", { maximumFractionDigits: 1 })}</strong><span className="metric-note">{drink.keg ? "ml" : drink.unit || "units"}</span></div>{stockUnits(drink) <= 2 && <span className="status-chip warn">Low</span>}</div>)}</div>}
-          </section>
-          <section className="section-block section-first">
-            <div className="section-head"><div><h2>Physical counts</h2><p>Latest shelf checks</p></div><ClipboardCheck size={18} /></div>
-            {data.stocktakes.length === 0 ? <EmptyNote>No shelf counts have been saved yet.</EmptyNote> : <div className="data-list">{data.stocktakes.slice(0, 8).map((take) => <div className="data-row" key={take.id}><div className="data-row-main"><strong>{take.by_name || "Shelf count"}</strong><span>{new Date(take.t).toLocaleString("en-KE")}</span></div><span className="metric-note">{take.note || "Count saved"}</span></div>)}</div>}
-          </section>
-        </div>
-      </section>}
+      {activeSection === "stock" && (
+        <section className="owner-pane">
+          <div className="metric-grid metrics-three section-first">
+            <Metric label="Products" value={String(data.drinks.length)} note="In the ledger" />
+            <Metric
+              label="Low stock"
+              value={String(lowStockDrinks.length)}
+              note="At or below two units"
+            />
+            <Metric
+              label="Shelf counts"
+              value={String(data.stocktakes.length)}
+              note="Recent records"
+            />
+          </div>
+          <div className="content-columns">
+            <section className="section-block section-first">
+              <div className="section-head">
+                <div>
+                  <h2>Stock watch</h2>
+                  <p>Lowest quantities first</p>
+                </div>
+                <Boxes size={18} />
+              </div>
+              {orderedDrinks.length === 0 ? (
+                <EmptyNote>Add the first bottle, keg, or item from Stock.</EmptyNote>
+              ) : (
+                <div className="data-list">
+                  {orderedDrinks.map((drink) => (
+                    <div className="data-row" key={drink.id}>
+                      <div className="data-row-main">
+                        <strong>{drink.name}</strong>
+                        <span>
+                          {drink.keg
+                            ? "Keg"
+                            : drink.goods
+                              ? drink.unit || "Goods"
+                              : `${drink.size} ml bottle`}
+                        </span>
+                      </div>
+                      <div className="data-row-side">
+                        <strong>
+                          {stockUnits(drink).toLocaleString("en-KE", { maximumFractionDigits: 1 })}
+                        </strong>
+                        <span className="metric-note">
+                          {drink.keg ? "ml" : drink.unit || "units"}
+                        </span>
+                      </div>
+                      {stockUnits(drink) <= 2 && <span className="status-chip warn">Low</span>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+            <section className="section-block section-first">
+              <div className="section-head">
+                <div>
+                  <h2>Physical counts</h2>
+                  <p>Latest shelf checks</p>
+                </div>
+                <ClipboardCheck size={18} />
+              </div>
+              {data.stocktakes.length === 0 ? (
+                <EmptyNote>No shelf counts have been saved yet.</EmptyNote>
+              ) : (
+                <div className="data-list">
+                  {data.stocktakes.slice(0, 8).map((take) => (
+                    <div className="data-row" key={take.id}>
+                      <div className="data-row-main">
+                        <strong>{take.by_name || "Shelf count"}</strong>
+                        <span>{new Date(take.t).toLocaleString("en-KE")}</span>
+                      </div>
+                      <span className="metric-note">{take.note || "Count saved"}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        </section>
+      )}
 
-      {activeSection === "staff" && <section className="owner-pane">
-        <div className="content-columns">
+      {activeSection === "staff" && (
+        <section className="owner-pane">
+          <div className="content-columns">
+            <section>
+              <div className="section-block section-first">
+                <div className="section-head">
+                  <div>
+                    <h2>Staff roster</h2>
+                    <p>Share the join code with employees who have verified email accounts.</p>
+                  </div>
+                  <Users size={18} />
+                </div>
+                <div className="banner-line">
+                  <ShieldCheck size={15} />
+                  <span>
+                    Bar code <strong>{data.bar?.join_code ?? "—"}</strong> ·{" "}
+                    <Button
+                      variant="link"
+                      className="h-auto p-0"
+                      onClick={() => void navigator.clipboard.writeText(data.bar?.join_code ?? "")}
+                    >
+                      Copy code
+                      <Copy size={12} />
+                    </Button>
+                  </span>
+                </div>
+                <div className="data-list mt-3">
+                  {data.staff.map((staff) => (
+                    <div className="data-row" key={staff.id}>
+                      <div className="data-row-main">
+                        <strong>{staff.full_name}</strong>
+                        <span>
+                          {staff.phone || "No phone"}
+                          {staff.auth_user_id ? " · Account linked" : " · Waiting to join"}
+                        </span>
+                      </div>
+                      <div className="button-row">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Edit ${staff.full_name}`}
+                          onClick={() => {
+                            setEditingStaffId(staff.id);
+                            setStaffName(staff.full_name);
+                            setStaffPhone(staff.phone);
+                          }}
+                        >
+                          <Pencil size={14} />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`Remove ${staff.full_name}`}
+                          onClick={async () => {
+                            if (!window.confirm(`Remove ${staff.full_name} from this roster?`))
+                              return;
+                            await staffFn({
+                              data: {
+                                id: staff.id,
+                                name: staff.full_name,
+                                phone: staff.phone || "0000000",
+                                remove: true,
+                              },
+                            });
+                            await onRefresh();
+                          }}
+                        >
+                          <X size={14} />
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <form className="form-fields" onSubmit={addStaff}>
+                  <Field label="Employee name">
+                    <Input
+                      value={staffName}
+                      onChange={(event) => setStaffName(event.target.value)}
+                      required
+                      maxLength={60}
+                    />
+                  </Field>
+                  <Field label="Phone">
+                    <Input
+                      type="tel"
+                      value={staffPhone}
+                      onChange={(event) => setStaffPhone(event.target.value)}
+                      required
+                      placeholder="07xx xxx xxx"
+                    />
+                  </Field>
+                  <div className="button-row">
+                    <Button variant="outline" type="submit" disabled={busy}>
+                      {editingStaffId ? (
+                        "Save employee"
+                      ) : (
+                        <>
+                          <Plus size={14} />
+                          Add employee
+                        </>
+                      )}
+                    </Button>
+                    {editingStaffId && (
+                      <Button
+                        variant="ghost"
+                        type="button"
+                        onClick={() => {
+                          setEditingStaffId(null);
+                          setStaffName("");
+                          setStaffPhone("");
+                        }}
+                      >
+                        Cancel edit
+                      </Button>
+                    )}
+                  </div>
+                </form>
+              </div>
+            </section>
+            <section className="section-block section-first">
+              <div className="section-head">
+                <div>
+                  <h2>Recent shifts</h2>
+                  <p>Sales, returns, owner takes, and debt</p>
+                </div>
+                <History size={18} />
+              </div>
+              {shiftSummaries.length === 0 ? (
+                <EmptyNote>No shifts have been recorded yet.</EmptyNote>
+              ) : (
+                <div className="data-list">
+                  {shiftSummaries.map(({ shift, sales, returns, ownerTakes, debt }) => (
+                    <div className="data-row" key={shift.id}>
+                      <div className="data-row-main">
+                        <strong>{shift.user_name || "Team member"}</strong>
+                        <span>
+                          {new Date(shift.open_at).toLocaleString("en-KE")} ·{" "}
+                          {shift.close_at === null ? "Open" : "Closed"}
+                        </span>
+                        <span>
+                          {sales} sales · {returns} returns · {ownerTakes} owner takes ·{" "}
+                          {formatKes(debt)} debt
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        </section>
+      )}
+
+      {activeSection === "money" && (
+        <div className="owner-pane content-columns">
           <section>
-          <div className="section-block section-first">
-            <div className="section-head"><div><h2>Staff roster</h2><p>Share the join code with employees who have verified email accounts.</p></div><Users size={18} /></div>
-            <div className="banner-line"><ShieldCheck size={15} /><span>Bar code <strong>{data.bar?.join_code ?? "—"}</strong> · <Button variant="link" className="h-auto p-0" onClick={() => void navigator.clipboard.writeText(data.bar?.join_code ?? "")}>Copy code<Copy size={12} /></Button></span></div>
-            <div className="data-list mt-3">{data.staff.map((staff) => <div className="data-row" key={staff.id}><div className="data-row-main"><strong>{staff.full_name}</strong><span>{staff.phone || "No phone"}{staff.auth_user_id ? " · Account linked" : " · Waiting to join"}</span></div><div className="button-row"><Button variant="ghost" size="icon" aria-label={`Edit ${staff.full_name}`} onClick={() => { setEditingStaffId(staff.id); setStaffName(staff.full_name); setStaffPhone(staff.phone); }}><Pencil size={14} /></Button><Button variant="ghost" size="icon" aria-label={`Remove ${staff.full_name}`} onClick={async () => { if (!window.confirm(`Remove ${staff.full_name} from this roster?`)) return; await staffFn({ data: { id: staff.id, name: staff.full_name, phone: staff.phone || "0000000", remove: true } }); await onRefresh(); }}><X size={14} /></Button></div></div>)}</div>
-            <form className="form-fields" onSubmit={addStaff}>
-              <Field label="Employee name"><Input value={staffName} onChange={(event) => setStaffName(event.target.value)} required maxLength={60} /></Field>
-              <Field label="Phone"><Input type="tel" value={staffPhone} onChange={(event) => setStaffPhone(event.target.value)} required placeholder="07xx xxx xxx" /></Field>
-              <div className="button-row"><Button variant="outline" type="submit" disabled={busy}>{editingStaffId ? "Save employee" : <><Plus size={14} />Add employee</>}</Button>{editingStaffId && <Button variant="ghost" type="button" onClick={() => { setEditingStaffId(null); setStaffName(""); setStaffPhone(""); }}>Cancel edit</Button>}</div>
-            </form>
-          </div>
-          </section>
-          <section className="section-block section-first">
-            <div className="section-head"><div><h2>Recent shifts</h2><p>Sales, returns, owner takes, and debt</p></div><History size={18} /></div>
-            {shiftSummaries.length === 0 ? <EmptyNote>No shifts have been recorded yet.</EmptyNote> : <div className="data-list">{shiftSummaries.map(({ shift, sales, returns, ownerTakes, debt }) => <div className="data-row" key={shift.id}><div className="data-row-main"><strong>{shift.user_name || "Team member"}</strong><span>{new Date(shift.open_at).toLocaleString("en-KE")} · {shift.close_at === null ? "Open" : "Closed"}</span><span>{sales} sales · {returns} returns · {ownerTakes} owner takes · {formatKes(debt)} debt</span></div></div>)}</div>}
-          </section>
-        </div>
-      </section>}
-
-      {activeSection === "money" && <div className="owner-pane content-columns">
-        <section>
-          <div className="section-block section-first">
-            <div className="section-head"><div><h2>Seven-day report</h2><p>Filter, copy, or download recorded sales</p></div><BookOpen size={18} /></div>
-            <form className="form-grid" onSubmit={runReport}>
-              <Field label="From"><Input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></Field>
-              <Field label="To"><Input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></Field>
-              <div className="wide button-row"><Button type="submit" variant="outline" disabled={busy}><RefreshCw size={14} />Load report</Button><Button type="button" variant="ghost" disabled={reportRows.length === 0} onClick={downloadReport}><ArrowDownToLine size={14} />Download CSV</Button><Button type="button" variant="ghost" disabled={reportRows.length === 0} onClick={() => void navigator.clipboard.writeText(`Kaunta report ${dateFrom} to ${dateTo}\nCash ${formatKes(reportTotals.cash)} · M-Pesa ${formatKes(reportTotals.mpesa)} · Debt ${formatKes(reportTotals.deni)}`)}><Copy size={14} />Copy totals</Button></div>
-            </form>
-            {reportRows.length > 0 && <div className="metric-grid mt-3"><Metric label="Cash" value={formatKes(reportTotals.cash)} note="Selected range" /><Metric label="M-Pesa" value={formatKes(reportTotals.mpesa)} note="Selected range" /><Metric label="Debt" value={formatKes(reportTotals.deni)} note="Selected range" /><Metric label="Sales" value={String(reportRows.filter((sale) => sale.price > 0).length)} note="Selected range" /></div>}
-            {reportRows.length > 0 && <div className="banner-line mt-3"><BookOpen size={15} /><span>From {dateFrom} to {dateTo}: {reportRows.filter((sale) => sale.price > 0 && sale.pay !== "owner").length} sales, {formatKes(reportTotals.cash + reportTotals.mpesa)} collected, {formatKes(reportTotals.deni)} added to customer debt, {reportReturns} returns, {reportRestocks} restocks, {reportWaste} stock losses, {reportCounts} shelf counts, and {formatKes(reportOwnerTakes)} in owner takes.</span></div>}
-          </div>
-        </section>
-        <section>
-          <div className="section-block section-first">
-            <div className="section-head"><div><h2>Subscription</h2><p>Trial, plan, and M-Pesa renewal</p></div><CreditCard size={18} /></div>
-            <p className="price-highlight">{formatKes(paymentInfo?.price ?? (data.subscription?.price_cents ?? 0) / 100)}<span className="metric-note"> / month</span></p>
-            <p className="supporting-copy mt-2">Status: {data.subscription ? getSubscriptionStatus(data.subscription.trial_ends_at, data.subscription.current_period_end, Date.now()) : "not set"}</p>
-            <form className="form-fields" onSubmit={savePlan}>
-              <Field label="Plan"><Select value={plan} onValueChange={(value) => setPlan(value as "small" | "club")}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="small">Small bar · KES 999</SelectItem><SelectItem value="club">Club · KES 1,999</SelectItem></SelectContent></Select></Field>
-              <Field label="Renewal method"><Select value={payMode} onValueChange={(value) => setPayMode(value as "manual" | "stk")}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="manual">Pay Bill + code</SelectItem><SelectItem value="stk">M-Pesa prompt</SelectItem></SelectContent></Select></Field>
-              <Button type="submit" variant="outline" disabled={busy}>Save preference</Button>
-            </form>
-            {payMode === "stk" && <div className="section-block"><form className="form-fields" onSubmit={async (event) => { event.preventDefault(); setBusy(true); try { await stkFn({ data: { phone: mpesaPhone } }); setMessage("M-Pesa prompt sent. Confirm it on your phone."); } catch (error) { setMessage(error instanceof Error ? error.message : "Could not send the prompt."); } finally { setBusy(false); } }}><Field label="Owner’s M-Pesa phone"><Input type="tel" value={mpesaPhone} onChange={(event) => setMpesaPhone(event.target.value)} placeholder="07xx xxx xxx" /></Field><Button disabled={busy}><CreditCard size={14} />Send M-Pesa prompt</Button></form></div>}
-            <div className="section-block">
-              <p className="metric-label">Pay Bill + code</p>
-              <p className="supporting-copy mt-2">Pay {formatKes(paymentInfo?.price ?? (data.subscription?.price_cents ?? 0) / 100)} to Pay Bill {paymentInfo?.paybill || "your Pay Bill"}, account <strong>{paymentInfo?.account || data.bar?.slug}</strong>, then enter the transaction code.</p>
-              <form className="form-fields" onSubmit={confirmPayment}>
-                <Field label="M-Pesa transaction code"><Input value={manualRef} onChange={(event) => setManualRef(event.target.value.toUpperCase())} maxLength={40} required /></Field>
-                <Button type="submit" variant="outline" disabled={busy}>Confirm payment</Button>
+            <div className="section-block section-first">
+              <div className="section-head">
+                <div>
+                  <h2>Seven-day report</h2>
+                  <p>Filter, copy, or download recorded sales</p>
+                </div>
+                <BookOpen size={18} />
+              </div>
+              <form className="form-grid" onSubmit={runReport}>
+                <Field label="From">
+                  <Input
+                    type="date"
+                    value={dateFrom}
+                    onChange={(event) => setDateFrom(event.target.value)}
+                  />
+                </Field>
+                <Field label="To">
+                  <Input
+                    type="date"
+                    value={dateTo}
+                    onChange={(event) => setDateTo(event.target.value)}
+                  />
+                </Field>
+                <div className="wide button-row">
+                  <Button type="submit" variant="outline" disabled={busy}>
+                    <RefreshCw size={14} />
+                    Load report
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    disabled={reportRows.length === 0}
+                    onClick={downloadReport}
+                  >
+                    <ArrowDownToLine size={14} />
+                    Download CSV
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    disabled={reportRows.length === 0}
+                    onClick={() =>
+                      void navigator.clipboard.writeText(
+                        `Kaunta report ${dateFrom} to ${dateTo}\nCash ${formatKes(reportTotals.cash)} · M-Pesa ${formatKes(reportTotals.mpesa)} · Debt ${formatKes(reportTotals.deni)}`,
+                      )
+                    }
+                  >
+                    <Copy size={14} />
+                    Copy totals
+                  </Button>
+                </div>
               </form>
+              {reportRows.length > 0 && (
+                <div className="metric-grid mt-3">
+                  <Metric label="Cash" value={formatKes(reportTotals.cash)} note="Selected range" />
+                  <Metric
+                    label="M-Pesa"
+                    value={formatKes(reportTotals.mpesa)}
+                    note="Selected range"
+                  />
+                  <Metric label="Debt" value={formatKes(reportTotals.deni)} note="Selected range" />
+                  <Metric
+                    label="Sales"
+                    value={String(reportRows.filter((sale) => sale.price > 0).length)}
+                    note="Selected range"
+                  />
+                </div>
+              )}
+              {reportRows.length > 0 && (
+                <div className="banner-line mt-3">
+                  <BookOpen size={15} />
+                  <span>
+                    From {dateFrom} to {dateTo}:{" "}
+                    {reportRows.filter((sale) => sale.price > 0 && sale.pay !== "owner").length}{" "}
+                    sales, {formatKes(reportTotals.cash + reportTotals.mpesa)} collected,{" "}
+                    {formatKes(reportTotals.deni)} added to customer debt, {reportReturns} returns,{" "}
+                    {reportRestocks} restocks, {reportWaste} stock losses, {reportCounts} shelf
+                    counts, and {formatKes(reportOwnerTakes)} in owner takes.
+                  </span>
+                </div>
+              )}
             </div>
-            {data.payments.length > 0 && <div className="data-list">{data.payments.slice(0, 5).map((item) => <div className="data-row" key={item.id}><div className="data-row-main"><strong>{item.status === "paid" ? "Paid" : item.status === "pending" ? "Pending" : "Failed"}</strong><span>{new Date(item.created_at).toLocaleDateString("en-KE")} · {item.mpesa_ref || item.checkout_id || "M-Pesa"}</span></div><strong>{formatKes(item.amount)}</strong></div>)}</div>}
-          </div>
-        </section>
-      </div>
-      }
-
-      {activeSection === "settings" && <section className="owner-pane section-block section-first">
-        <div className="section-head"><div><h2>Account settings</h2><p>Bar, owner profile, work day, and password</p></div><ShieldCheck size={18} /></div>
-        <form className="form-fields" onSubmit={saveBarName}>
-          <Field label="Bar name"><Input value={barName} onChange={(event) => setBarName(event.target.value)} required maxLength={60} /></Field>
-          <Button type="submit" variant="outline" disabled={busy}>Save bar name</Button>
-        </form>
-        <form className="form-fields" onSubmit={async (event) => { event.preventDefault(); setBusy(true); try { await updateProfileFn({ data: { name: profileName, phone: profilePhone } }); setMessage("Profile saved."); await onRefresh(); } catch (error) { setMessage(error instanceof Error ? error.message : "Could not save profile."); } finally { setBusy(false); } }}>
-          <Field label="Your name"><Input value={profileName} onChange={(event) => setProfileName(event.target.value)} required /></Field>
-          <Field label="Phone"><Input type="tel" value={profilePhone} onChange={(event) => setProfilePhone(event.target.value)} /></Field>
-          <Button type="submit" variant="outline" disabled={busy}>Save profile</Button>
-        </form>
-        <div className="button-row mt-3">
-          <Button variant="outline" onClick={async () => { if (!window.confirm("Start a new business day and reset the sold-today totals?")) return; try { await newDayFn(); await onRefresh(); setMessage("A new business day has started."); } catch (error) { setMessage(error instanceof Error ? error.message : "Could not start the day."); } }}><RefreshCw size={14} />Start new day</Button>
-          <Button variant="outline" onClick={async () => { if (!window.confirm("Replace the current six-digit staff code? Anyone using the old code will need the new one.")) return; try { const result = await regenerateCodeFn(); await onRefresh(); setMessage(`New staff code: ${JSON.stringify(result)}`); } catch (error) { setMessage(error instanceof Error ? error.message : "Could not change the code."); } }}><ShieldCheck size={14} />Change staff code</Button>
+          </section>
+          <section>
+            <div className="section-block section-first">
+              <div className="section-head">
+                <div>
+                  <h2>Subscription</h2>
+                  <p>Trial, plan, and M-Pesa renewal</p>
+                </div>
+                <CreditCard size={18} />
+              </div>
+              <p className="price-highlight">
+                {formatKes(paymentInfo?.price ?? (data.subscription?.price_cents ?? 0) / 100)}
+                <span className="metric-note"> / month</span>
+              </p>
+              <p className="supporting-copy mt-2">
+                Status:{" "}
+                {data.subscription
+                  ? getSubscriptionStatus(
+                      data.subscription.trial_ends_at,
+                      data.subscription.current_period_end,
+                      Date.now(),
+                    )
+                  : "not set"}
+              </p>
+              <form className="form-fields" onSubmit={savePlan}>
+                <Field label="Plan">
+                  <Select
+                    value={plan}
+                    onValueChange={(value) => setPlan(value as "small" | "club")}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="small">Small bar · KES 999</SelectItem>
+                      <SelectItem value="club">Club · KES 1,999</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </Field>
+                <Field label="Renewal method">
+                  <Select
+                    value={payMode}
+                    onValueChange={(value) => setPayMode(value as "manual" | "stk")}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="manual">Pay Bill + code</SelectItem>
+                      <SelectItem value="stk">M-Pesa prompt</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </Field>
+                <Button type="submit" variant="outline" disabled={busy}>
+                  Save preference
+                </Button>
+              </form>
+              {payMode === "stk" && (
+                <div className="section-block">
+                  <form
+                    className="form-fields"
+                    onSubmit={async (event) => {
+                      event.preventDefault();
+                      setBusy(true);
+                      try {
+                        await stkFn({ data: { phone: mpesaPhone } });
+                        setMessage("M-Pesa prompt sent. Confirm it on your phone.");
+                      } catch (error) {
+                        setMessage(
+                          error instanceof Error ? error.message : "Could not send the prompt.",
+                        );
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    <Field label="Owner’s M-Pesa phone">
+                      <Input
+                        type="tel"
+                        value={mpesaPhone}
+                        onChange={(event) => setMpesaPhone(event.target.value)}
+                        placeholder="07xx xxx xxx"
+                      />
+                    </Field>
+                    <Button disabled={busy}>
+                      <CreditCard size={14} />
+                      Send M-Pesa prompt
+                    </Button>
+                  </form>
+                </div>
+              )}
+              <div className="section-block">
+                <p className="metric-label">Pay Bill + code</p>
+                <p className="supporting-copy mt-2">
+                  Pay {formatKes(paymentInfo?.price ?? (data.subscription?.price_cents ?? 0) / 100)}{" "}
+                  to Pay Bill {paymentInfo?.paybill || "your Pay Bill"}, account{" "}
+                  <strong>{paymentInfo?.account || data.bar?.slug}</strong>, then enter the
+                  transaction code.
+                </p>
+                <form className="form-fields" onSubmit={confirmPayment}>
+                  <Field label="M-Pesa transaction code">
+                    <Input
+                      value={manualRef}
+                      onChange={(event) => setManualRef(event.target.value.toUpperCase())}
+                      maxLength={40}
+                      required
+                    />
+                  </Field>
+                  <Button type="submit" variant="outline" disabled={busy}>
+                    Confirm payment
+                  </Button>
+                </form>
+              </div>
+              {data.payments.length > 0 && (
+                <div className="data-list">
+                  {data.payments.slice(0, 5).map((item) => (
+                    <div className="data-row" key={item.id}>
+                      <div className="data-row-main">
+                        <strong>
+                          {item.status === "paid"
+                            ? "Paid"
+                            : item.status === "pending"
+                              ? "Pending"
+                              : "Failed"}
+                        </strong>
+                        <span>
+                          {new Date(item.created_at).toLocaleDateString("en-KE")} ·{" "}
+                          {item.mpesa_ref || item.checkout_id || "M-Pesa"}
+                        </span>
+                      </div>
+                      <strong>{formatKes(item.amount)}</strong>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
         </div>
-        <PasswordChange />
-      </section>}
+      )}
+
+      {activeSection === "settings" && (
+        <section className="owner-pane section-block section-first">
+          <div className="section-head">
+            <div>
+              <h2>Account settings</h2>
+              <p>Bar, owner profile, work day, and password</p>
+            </div>
+            <ShieldCheck size={18} />
+          </div>
+          <form className="form-fields" onSubmit={saveBarName}>
+            <Field label="Bar name">
+              <Input
+                value={barName}
+                onChange={(event) => setBarName(event.target.value)}
+                required
+                maxLength={60}
+              />
+            </Field>
+            <Button type="submit" variant="outline" disabled={busy}>
+              Save bar name
+            </Button>
+          </form>
+          <form
+            className="form-fields"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              setBusy(true);
+              try {
+                await updateProfileFn({ data: { name: profileName, phone: profilePhone } });
+                setMessage("Profile saved.");
+                await onRefresh();
+              } catch (error) {
+                setMessage(error instanceof Error ? error.message : "Could not save profile.");
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            <Field label="Your name">
+              <Input
+                value={profileName}
+                onChange={(event) => setProfileName(event.target.value)}
+                required
+              />
+            </Field>
+            <Field label="Phone">
+              <Input
+                type="tel"
+                value={profilePhone}
+                onChange={(event) => setProfilePhone(event.target.value)}
+              />
+            </Field>
+            <Button type="submit" variant="outline" disabled={busy}>
+              Save profile
+            </Button>
+          </form>
+          <div className="button-row mt-3">
+            <Button
+              variant="outline"
+              onClick={async () => {
+                if (!window.confirm("Start a new business day and reset the sold-today totals?"))
+                  return;
+                try {
+                  await newDayFn();
+                  await onRefresh();
+                  setMessage("A new business day has started.");
+                } catch (error) {
+                  setMessage(error instanceof Error ? error.message : "Could not start the day.");
+                }
+              }}
+            >
+              <RefreshCw size={14} />
+              Start new day
+            </Button>
+            <Button
+              variant="outline"
+              onClick={async () => {
+                if (
+                  !window.confirm(
+                    "Replace the current six-digit staff code? Anyone using the old code will need the new one.",
+                  )
+                )
+                  return;
+                try {
+                  const result = await regenerateCodeFn();
+                  await onRefresh();
+                  setMessage(`New staff code: ${JSON.stringify(result)}`);
+                } catch (error) {
+                  setMessage(error instanceof Error ? error.message : "Could not change the code.");
+                }
+              }}
+            >
+              <ShieldCheck size={14} />
+              Change staff code
+            </Button>
+          </div>
+          <PasswordChange />
+        </section>
+      )}
     </div>
   );
 }
@@ -1275,17 +3186,86 @@ function PasswordChange() {
   const [next, setNext] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  return <form className="section-block form-fields" onSubmit={async (event) => { event.preventDefault(); setBusy(true); setMessage(""); const { error } = await supabase.auth.updateUser({ password: next, current_password: current }); setBusy(false); if (error) { setMessage(error.message); return; } setCurrent(""); setNext(""); setMessage("Password updated."); }}>
-    <p className="metric-label">Change password</p>
-    <Field label="Current password"><Input type="password" autoComplete="current-password" value={current} onChange={(event) => setCurrent(event.target.value)} required /></Field>
-    <Field label="New password"><Input type="password" autoComplete="new-password" value={next} onChange={(event) => setNext(event.target.value)} required minLength={6} /></Field>
-    {message && <p className="inline-message success" role="status">{message}</p>}
-    <Button type="submit" variant="outline" disabled={busy}>{busy ? "Saving…" : "Save password"}</Button>
-  </form>;
+  return (
+    <form
+      className="section-block form-fields"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        setBusy(true);
+        setMessage("");
+        const { error } = await supabase.auth.updateUser({
+          password: next,
+          current_password: current,
+        });
+        setBusy(false);
+        if (error) {
+          setMessage(error.message);
+          return;
+        }
+        setCurrent("");
+        setNext("");
+        setMessage("Password updated.");
+      }}
+    >
+      <p className="metric-label">Change password</p>
+      <Field label="Current password">
+        <Input
+          type="password"
+          autoComplete="current-password"
+          value={current}
+          onChange={(event) => setCurrent(event.target.value)}
+          required
+        />
+      </Field>
+      <Field label="New password">
+        <Input
+          type="password"
+          autoComplete="new-password"
+          value={next}
+          onChange={(event) => setNext(event.target.value)}
+          required
+          minLength={6}
+        />
+      </Field>
+      {message && (
+        <p className="inline-message success" role="status">
+          {message}
+        </p>
+      )}
+      <Button type="submit" variant="outline" disabled={busy}>
+        {busy ? "Saving…" : "Save password"}
+      </Button>
+    </form>
+  );
 }
 
 function SaleRow({ sale, drinks }: { sale: Sale; drinks: Drink[] }) {
-  return <div className="data-row"><div className="data-row-main"><strong>{drinks.find((drink) => drink.id === sale.drink)?.name ?? sale.drink}{sale.price < 0 ? " · Return" : ""}</strong><span>{new Date(sale.t).toLocaleTimeString("en-KE", { hour: "2-digit", minute: "2-digit" })} · {sale.staff || "Staff"} · {sale.size} × {sale.qty}</span></div><div className="data-row-side"><strong>{formatKes(Math.abs(sale.price))}</strong><span className="metric-note">{sale.pay === "mpesa" ? "M-Pesa" : sale.pay === "deni" ? "Debt" : sale.pay === "owner" ? "Owner" : "Cash"}</span></div></div>;
+  return (
+    <div className="data-row">
+      <div className="data-row-main">
+        <strong>
+          {drinks.find((drink) => drink.id === sale.drink)?.name ?? sale.drink}
+          {sale.price < 0 ? " · Return" : ""}
+        </strong>
+        <span>
+          {new Date(sale.t).toLocaleTimeString("en-KE", { hour: "2-digit", minute: "2-digit" })} ·{" "}
+          {sale.staff || "Staff"} · {sale.size} × {sale.qty}
+        </span>
+      </div>
+      <div className="data-row-side">
+        <strong>{formatKes(Math.abs(sale.price))}</strong>
+        <span className="metric-note">
+          {sale.pay === "mpesa"
+            ? "M-Pesa"
+            : sale.pay === "deni"
+              ? "Debt"
+              : sale.pay === "owner"
+                ? "Owner"
+                : "Cash"}
+        </span>
+      </div>
+    </div>
+  );
 }
 
 function EmptyNote({ children }: { children: ReactNode }) {

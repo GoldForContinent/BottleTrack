@@ -29,7 +29,9 @@ describe("Kaunta subscription rules", () => {
     const trialEndsAt = 7 * 24 * 60 * 60 * 1000;
     expect(GRACE_DURATION_MS).toBe(7 * 24 * 60 * 60 * 1000);
     expect(getSubscriptionStatus(trialEndsAt, null, trialEndsAt + GRACE_DURATION_MS)).toBe("grace");
-    expect(getSubscriptionStatus(trialEndsAt, null, trialEndsAt + GRACE_DURATION_MS + 1)).toBe("suspended");
+    expect(getSubscriptionStatus(trialEndsAt, null, trialEndsAt + GRACE_DURATION_MS + 1)).toBe(
+      "suspended",
+    );
   });
 
   it("counts bottle stock by bottles and keg stock by millilitres", () => {
@@ -52,7 +54,9 @@ describe("Kaunta offline sales", () => {
     const batch = [sale("sent-1"), sale("sent-2")];
     const currentOutbox = [...batch, sale("added-while-waiting")];
 
-    expect(removeAcknowledgedSales(currentOutbox, new Set([batch[0]?.operationId ?? ""])))
-      .toEqual([batch[1], sale("added-while-waiting")]);
+    expect(removeAcknowledgedSales(currentOutbox, new Set([batch[0]?.operationId ?? ""]))).toEqual([
+      batch[1],
+      sale("added-while-waiting"),
+    ]);
   });
 });

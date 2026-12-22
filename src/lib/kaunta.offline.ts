@@ -24,13 +24,15 @@ function parseOutbox(value: unknown): PendingSale[] {
   return value.filter((item): item is PendingSale => {
     if (!item || typeof item !== "object") return false;
     const sale = item as Record<string, unknown>;
-    return typeof sale["drinkId"] === "string"
-      && typeof sale["size"] === "string"
-      && typeof sale["quantity"] === "number"
-      && ["cash", "mpesa", "deni", "owner"].includes(String(sale["payment"]))
-      && typeof sale["customer"] === "string"
-      && typeof sale["round"] === "string"
-      && typeof sale["operationId"] === "string";
+    return (
+      typeof sale["drinkId"] === "string" &&
+      typeof sale["size"] === "string" &&
+      typeof sale["quantity"] === "number" &&
+      ["cash", "mpesa", "deni", "owner"].includes(String(sale["payment"])) &&
+      typeof sale["customer"] === "string" &&
+      typeof sale["round"] === "string" &&
+      typeof sale["operationId"] === "string"
+    );
   });
 }
 
@@ -43,7 +45,8 @@ function mergeUnique(...queues: PendingSale[][]): PendingSale[] {
 }
 
 function openDatabase(): Promise<IDBDatabase> {
-  if (typeof indexedDB === "undefined") return Promise.reject(new Error("IndexedDB is unavailable."));
+  if (typeof indexedDB === "undefined")
+    return Promise.reject(new Error("IndexedDB is unavailable."));
   if (!databasePromise) {
     databasePromise = new Promise((resolve, reject) => {
       const request = indexedDB.open(DATABASE_NAME, 1);
@@ -52,7 +55,8 @@ function openDatabase(): Promise<IDBDatabase> {
         if (!database.objectStoreNames.contains(STORE_NAME)) database.createObjectStore(STORE_NAME);
       };
       request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error ?? new Error("Could not open the offline ledger."));
+      request.onerror = () =>
+        reject(request.error ?? new Error("Could not open the offline ledger."));
       request.onblocked = () => reject(new Error("The offline ledger is busy in another tab."));
     });
   }
@@ -85,8 +89,10 @@ function readFromDatabase(database: IDBDatabase, key: string): Promise<PendingSa
       result = request.result === undefined ? null : parseOutbox(request.result as unknown);
     };
     transaction.oncomplete = () => resolve(result);
-    transaction.onerror = () => reject(transaction.error ?? new Error("Could not read the offline ledger."));
-    transaction.onabort = () => reject(transaction.error ?? new Error("Reading the offline ledger was interrupted."));
+    transaction.onerror = () =>
+      reject(transaction.error ?? new Error("Could not read the offline ledger."));
+    transaction.onabort = () =>
+      reject(transaction.error ?? new Error("Reading the offline ledger was interrupted."));
   });
 }
 
@@ -110,8 +116,10 @@ function mutateDatabase(
       }
     };
     transaction.oncomplete = () => resolve(updated);
-    transaction.onerror = () => reject(transaction.error ?? new Error("Could not update the offline ledger."));
-    transaction.onabort = () => reject(transaction.error ?? new Error("Updating the offline ledger was interrupted."));
+    transaction.onerror = () =>
+      reject(transaction.error ?? new Error("Could not update the offline ledger."));
+    transaction.onabort = () =>
+      reject(transaction.error ?? new Error("Updating the offline ledger was interrupted."));
   });
 }
 
@@ -137,7 +145,9 @@ async function updateOutbox(
   try {
     const database = await openDatabase();
     const legacy = typeof window === "undefined" ? [] : readLegacy(key);
-    const next = await mutateDatabase(database, key, (current) => update(mergeUnique(current, legacy)));
+    const next = await mutateDatabase(database, key, (current) =>
+      update(mergeUnique(current, legacy)),
+    );
     if (typeof window !== "undefined") writeMirror(key, next);
     return next;
   } catch (error) {
@@ -152,6 +162,9 @@ export function appendOutbox(key: string, sales: PendingSale[]): Promise<Pending
   return updateOutbox(key, (current) => mergeUnique(current, sales));
 }
 
-export function acknowledgeOutbox(key: string, acknowledgedIds: ReadonlySet<string>): Promise<PendingSale[]> {
+export function acknowledgeOutbox(
+  key: string,
+  acknowledgedIds: ReadonlySet<string>,
+): Promise<PendingSale[]> {
   return updateOutbox(key, (current) => removeAcknowledgedSales(current, acknowledgedIds));
 }

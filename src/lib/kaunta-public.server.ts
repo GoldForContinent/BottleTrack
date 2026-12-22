@@ -3,9 +3,14 @@ import type { Database } from "@/integrations/supabase/types";
 
 function safeFetch(publishableKey: string): typeof fetch {
   return (input, init) => {
-    const headers = new Headers(typeof Request !== "undefined" && input instanceof Request ? input.headers : undefined);
+    const headers = new Headers(
+      typeof Request !== "undefined" && input instanceof Request ? input.headers : undefined,
+    );
     if (init?.headers) new Headers(init.headers).forEach((value, key) => headers.set(key, value));
-    if (publishableKey.startsWith("sb_") && headers.get("Authorization") === `Bearer ${publishableKey}`) {
+    if (
+      publishableKey.startsWith("sb_") &&
+      headers.get("Authorization") === `Bearer ${publishableKey}`
+    ) {
       headers.delete("Authorization");
     }
     headers.set("apikey", publishableKey);

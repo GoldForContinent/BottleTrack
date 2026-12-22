@@ -11,7 +11,9 @@ async function response() {
   try {
     const { loadPublicAnnouncement } = await import("@/lib/kaunta-public.server");
     const announcement = await loadPublicAnnouncement();
-    return Response.json(announcement ? { ok: true, ...announcement } : { ok: false }, { headers: corsHeaders });
+    return Response.json(announcement ? { ok: true, ...announcement } : { ok: false }, {
+      headers: corsHeaders,
+    });
   } catch {
     return Response.json({ ok: false }, { status: 502, headers: corsHeaders });
   }

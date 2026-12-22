@@ -1,9 +1,18 @@
 const CACHE = "kaunta-shell-v1";
-const SHELL = ["/", "/app", "/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png", "/icon-512-maskable.png"];
+const SHELL = [
+  "/",
+  "/app",
+  "/manifest.webmanifest",
+  "/icon.svg",
+  "/icon-192.png",
+  "/icon-512.png",
+  "/icon-512-maskable.png",
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE)
+    caches
+      .open(CACHE)
       .then((cache) => Promise.all(SHELL.map((url) => cache.add(url).catch(() => undefined))))
       .then(() => self.skipWaiting()),
   );
@@ -11,8 +20,15 @@ self.addEventListener("install", (event) => {
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(keys.filter((key) => key.startsWith("kaunta-shell-") && key !== CACHE).map((key) => caches.delete(key))))
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => key.startsWith("kaunta-shell-") && key !== CACHE)
+            .map((key) => caches.delete(key)),
+        ),
+      )
       .then(() => self.clients.claim()),
   );
 });
@@ -21,32 +37,44 @@ self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin || url.pathname.startsWith("/api/") || url.pathname.startsWith("/_serverFn/") || url.pathname.startsWith("/auth/")) return;
+  if (
+    url.origin !== self.location.origin ||
+    url.pathname.startsWith("/api/") ||
+    url.pathname.startsWith("/_serverFn/") ||
+    url.pathname.startsWith("/auth/")
+  )
+    return;
 
   if (request.mode === "navigate") {
-    event.respondWith((async () => {
-      try {
-        const response = await fetch(request);
-        if (response.ok && ["/", "/app"].includes(url.pathname)) {
+    event.respondWith(
+      (async () => {
+        try {
+          const response = await fetch(request);
+          if (response.ok && ["/", "/app"].includes(url.pathname)) {
+            const cache = await caches.open(CACHE);
+            await cache.put(url.pathname, response.clone());
+          }
+          return response;
+        } catch {
           const cache = await caches.open(CACHE);
-          await cache.put(url.pathname, response.clone());
+          return (await cache.match(url.pathname)) ?? (await cache.match("/")) ?? Response.error();
         }
-        return response;
-      } catch {
-        const cache = await caches.open(CACHE);
-        return await cache.match(url.pathname) ?? await cache.match("/") ?? Response.error();
-      }
-    })());
+      })(),
+    );
     return;
   }
 
-  event.respondWith((async () => {
-    const cache = await caches.open(CACHE);
-    const cached = await cache.match(request);
-    const fresh = fetch(request).then((response) => {
-      if (response.ok && response.type === "basic") void cache.put(request, response.clone());
-      return response;
-    }).catch(() => cached);
-    return cached ?? fresh;
-  })());
+  event.respondWith(
+    (async () => {
+      const cache = await caches.open(CACHE);
+      const cached = await cache.match(request);
+      const fresh = fetch(request)
+        .then((response) => {
+          if (response.ok && response.type === "basic") void cache.put(request, response.clone());
+          return response;
+        })
+        .catch(() => cached);
+      return cached ?? fresh;
+    })(),
+  );
 });

@@ -33,11 +33,7 @@ export function normalizeKenyanPhone(value: string): string {
   return digits.slice(-9);
 }
 
-export function stockUnits(drink: {
-  stock_ml: number;
-  size: number;
-  keg: number;
-}): number {
+export function stockUnits(drink: { stock_ml: number; size: number; keg: number }): number {
   if (drink.keg === 1) return Math.max(0, drink.stock_ml);
   return Math.max(0, drink.stock_ml / Math.max(1, drink.size));
 }

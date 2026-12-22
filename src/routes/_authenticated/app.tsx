@@ -2181,9 +2181,16 @@ function HistoryView({ data, onRefresh }: { data: Dashboard; onRefresh: () => Pr
     const end = new Date();
     end.setHours(23, 59, 59, 999);
     try {
-      const result = await reportFn({ data: { from: start.getTime(), until: end.getTime() } });
-      setRows(result);
+      const { sales, truncated } = await reportFn({
+        data: { from: start.getTime(), until: end.getTime() },
+      });
+      setRows(sales);
       setCustomReport(true);
+      setMessage(
+        truncated
+          ? "Showing the most recent 4,000 sales for today — load a narrower range for the full list."
+          : "",
+      );
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not load today’s report.");
     }
@@ -2326,12 +2333,18 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
   const [staffName, setStaffName] = useState("");
   const [staffPhone, setStaffPhone] = useState("");
   const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
-  const [plan, setPlan] = useState<"small" | "club">(
-    data.subscription?.plan === "club" ? "club" : "small",
-  );
-  const [payMode, setPayMode] = useState<"manual" | "stk">(
-    data.subscription?.pay_mode === "stk" ? "stk" : "manual",
-  );
+  // Prefer the saved subscription; otherwise fall back to the plan chosen on
+  // the landing-page signup form (stored in account metadata).
+  const initialPlan: "small" | "club" =
+    data.subscription?.plan === "club" || (!data.subscription && data.signupPlan === "club")
+      ? "club"
+      : "small";
+  const initialPayMode: "manual" | "stk" =
+    data.subscription?.pay_mode === "stk" || (!data.subscription && data.signupPayMode === "stk")
+      ? "stk"
+      : "manual";
+  const [plan, setPlan] = useState<"small" | "club">(initialPlan);
+  const [payMode, setPayMode] = useState<"manual" | "stk">(initialPayMode);
   const [manualRef, setManualRef] = useState("");
   const [mpesaPhone, setMpesaPhone] = useState(data.profile.phone);
   const [paymentInfo, setPaymentInfo] = useState<{
@@ -2434,10 +2447,15 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
     try {
       const from = new Date(`${dateFrom}T00:00:00`).getTime();
       const until = new Date(`${dateTo}T23:59:59.999`).getTime();
-      const rows = await salesReportFn({ data: { from, until } });
-      setReportRows(rows.filter((sale) => !sale.drink.startsWith("_")));
+      const { sales, truncated } = await salesReportFn({ data: { from, until } });
+      const visible = sales.filter((sale) => !sale.drink.startsWith("_"));
+      setReportRows(visible);
       setMessage(
-        `Loaded ${rows.filter((sale) => !sale.drink.startsWith("_")).length} sale records.`,
+        `Loaded ${visible.length} sale records${
+          truncated
+            ? " — capped at the most recent 4,000; narrow the date range for a complete report"
+            : "."
+        }`,
       );
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not load the report.");

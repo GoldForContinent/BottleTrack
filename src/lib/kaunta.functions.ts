@@ -189,12 +189,24 @@ export const getDashboard = createServerFn({ method: "GET" })
     if (dataErrors.some(Boolean))
       throw new Error("The bar ledger could not be loaded. Please try again.");
 
+    // Owners who picked a plan on the landing page before a subscription row
+    // exists: expose that signup choice so the owner desk can preselect it.
+    const signupMeta = authResult.user.user_metadata ?? {};
+    const signupPlan =
+      signupMeta["plan"] === "club" || signupMeta["plan"] === "small" ? signupMeta["plan"] : null;
+    const signupPayMode =
+      signupMeta["pay_mode"] === "stk" || signupMeta["pay_mode"] === "manual"
+        ? signupMeta["pay_mode"]
+        : null;
+
     return {
       user: { id: authResult.user.id, email: authResult.user.email ?? "" },
       profile,
       role,
       bar: barRes.data,
       subscription: subscriptionRes.data,
+      signupPlan,
+      signupPayMode,
       drinks: drinksRes.data ?? [],
       debts: debtsRes.data ?? [],
       recentSales: salesRes.data ?? [],
@@ -967,7 +979,10 @@ export const getSalesReport = createServerFn({ method: "GET" })
       .gte("t", data.from)
       .lte("t", data.until)
       .order("t", { ascending: false })
-      .limit(4000);
+      .limit(4001);
     if (error) throw new Error("The selected sales period could not be loaded.");
-    return sales ?? [];
+    const rows = sales ?? [];
+    // One extra row lets callers tell a capped window from a complete one
+    // instead of silently reporting a partial period as full.
+    return { sales: rows.slice(0, 4000), truncated: rows.length > 4000 };
   });

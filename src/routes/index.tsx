@@ -97,7 +97,13 @@ function HomePage() {
           email: email.trim(),
           password,
           options: {
-            data: { full_name: name.trim() },
+            // Carry the landing-page plan choice into account metadata so the
+            // owner desk can preselect it instead of silently dropping it.
+            data: {
+              full_name: name.trim(),
+              plan,
+              pay_mode: payMode,
+            },
             emailRedirectTo: `${window.location.origin}/app`,
           },
         });

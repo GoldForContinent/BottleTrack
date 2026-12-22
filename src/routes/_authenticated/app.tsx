@@ -44,6 +44,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Toggle } from "@/components/ui/toggle";
 import {
   Select,
   SelectContent,
@@ -1869,7 +1870,7 @@ function ProductForm({
         </Field>
         {type === "bottle" && (
           <Field label="Divisible (sell half/quarter)">
-            <Switch checked={divisible} onCheckedChange={(v) => setDivisible(v)} />
+            <Toggle checked={divisible} onCheckedChange={(v) => setDivisible(v)} />
             <span className="text-small text-muted">
               Allows selling half and quarter portions at half/quarter price
             </span>

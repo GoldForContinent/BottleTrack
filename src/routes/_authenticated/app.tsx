@@ -558,23 +558,27 @@ function AppPage() {
             </div>
           )}
 
-          <div className="metric-grid metrics-three section-first">
-            <Metric
-              label="Cash today"
-              value={formatKes(collectedCash)}
-              note={`${salesToday.filter((sale) => sale.pay === "cash" && sale.price > 0).length} sales`}
-            />
-            <Metric
-              label="M-Pesa today"
-              value={formatKes(collectedMpesa)}
-              note={`${salesToday.filter((sale) => sale.pay === "mpesa" && sale.price > 0).length} sales`}
-            />
-            <Metric
-              label="Debt outstanding"
-              value={formatKes(debtOutstanding)}
-              note={`${data.debts.filter((debt) => debt.amount > 0).length} customers`}
-            />
-          </div>
+          {/* Day stats live on the Overview only — repeating them above every
+              tab buries the actual page content, especially on phones. */}
+          {activeTab === "overview" && (
+            <div className="metric-grid metrics-three section-first">
+              <Metric
+                label="Cash today"
+                value={formatKes(collectedCash)}
+                note={`${salesToday.filter((sale) => sale.pay === "cash" && sale.price > 0).length} sales`}
+              />
+              <Metric
+                label="M-Pesa today"
+                value={formatKes(collectedMpesa)}
+                note={`${salesToday.filter((sale) => sale.pay === "mpesa" && sale.price > 0).length} sales`}
+              />
+              <Metric
+                label="Debt outstanding"
+                value={formatKes(debtOutstanding)}
+                note={`${data.debts.filter((debt) => debt.amount > 0).length} customers`}
+              />
+            </div>
+          )}
 
           <div className="page-heading">
             <div>
@@ -1938,45 +1942,66 @@ function ProductForm({
               />
             </Field>
             {type === "goods" ? (
-              <Field label="Sub-unit label (optional)">
-                <Input value={subUnit} onChange={(event) => setSubUnit(event.target.value)} />
-              </Field>
-            ) : (
               <>
-                <Field label="Half · KES">
+                <Field label="Sub-unit label (optional)">
+                  <Input value={subUnit} onChange={(event) => setSubUnit(event.target.value)} />
+                </Field>
+                {/* Goods reuse the shot fields as sub-unit size/price. */}
+                <Field label="Sub-unit size · ml (optional)">
                   <Input
                     type="number"
                     min="0"
-                    value={halfPrice}
-                    onChange={(event) => setHalfPrice(Number(event.target.value))}
+                    value={shotMl}
+                    onChange={(event) => setShotMl(Number(event.target.value))}
                   />
                 </Field>
-                <Field label="Quarter · KES">
+                <Field label="Sub-unit price · KES">
                   <Input
                     type="number"
                     min="0"
-                    value={quarterPrice}
-                    onChange={(event) => setQuarterPrice(Number(event.target.value))}
+                    value={shotPrice}
+                    onChange={(event) => setShotPrice(Number(event.target.value))}
                   />
                 </Field>
               </>
+            ) : (
+              divisible && (
+                <>
+                  <Field label="Half · KES">
+                    <Input
+                      type="number"
+                      min="0"
+                      value={halfPrice}
+                      onChange={(event) => setHalfPrice(Number(event.target.value))}
+                    />
+                  </Field>
+                  <Field label="Quarter · KES">
+                    <Input
+                      type="number"
+                      min="0"
+                      value={quarterPrice}
+                      onChange={(event) => setQuarterPrice(Number(event.target.value))}
+                    />
+                  </Field>
+                  <Field label="Shot size · ml (optional)">
+                    <Input
+                      type="number"
+                      min="0"
+                      value={shotMl}
+                      onChange={(event) => setShotMl(Number(event.target.value))}
+                    />
+                  </Field>
+                  <Field label="Shot price · KES">
+                    <Input
+                      type="number"
+                      min="0"
+                      value={shotPrice}
+                      onChange={(event) => setShotPrice(Number(event.target.value))}
+                    />
+                  </Field>
+                </>
+              )
             )}
-            <Field label="Shot size · ml (optional)">
-              <Input
-                type="number"
-                min="0"
-                value={shotMl}
-                onChange={(event) => setShotMl(Number(event.target.value))}
-              />
-            </Field>
-            <Field label="Shot price · KES">
-              <Input
-                type="number"
-                min="0"
-                value={shotPrice}
-                onChange={(event) => setShotPrice(Number(event.target.value))}
-              />
-            </Field>
           </>
         )}
         {type === "keg" && (

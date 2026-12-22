@@ -1798,6 +1798,7 @@ function ProductForm({
     drink?.keg === 1 ? "keg" : drink?.goods === 1 ? "goods" : "bottle";
   const [name, setName] = useState(drink?.name ?? "");
   const [type, setType] = useState<ProductValues["category"]>(category);
+  const [divisible, setDivisible] = useState(drink?.divisible ?? true);
   const [size, setSize] = useState(drink?.size ?? 750);
   const [fullPrice, setFullPrice] = useState(drink?.full_price ?? 0);
   const [halfPrice, setHalfPrice] = useState(drink?.half_price ?? 0);
@@ -1835,7 +1836,7 @@ function ProductForm({
           unit,
           subUnit,
           cups,
-          divisible: true,
+          divisible: type === "bottle",
         });
       }}
     >
@@ -1862,7 +1863,18 @@ function ProductForm({
               <SelectItem value="keg">Keg with cups</SelectItem>
             </SelectContent>
           </Select>
+          <span className="text-small text-muted">
+            Bottle: toggle to allow half/quarter portions
+          </span>
         </Field>
+        {type === "bottle" && (
+          <Field label="Divisible (sell half/quarter)">
+            <Switch checked={divisible} onCheckedChange={(v) => setDivisible(v)} />
+            <span className="text-small text-muted">
+              Allows selling half and quarter portions at half/quarter price
+            </span>
+          </Field>
+        )}
         <Field
           label={
             type === "goods"

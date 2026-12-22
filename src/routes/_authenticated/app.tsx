@@ -82,6 +82,7 @@ import {
   formatKes,
   getSubscriptionStatus,
   normalizeKenyanPhone,
+  portionOptions,
   stockUnits,
 } from "@/lib/kaunta.rules";
 import {
@@ -996,33 +997,6 @@ function OverviewView({
       </section>
     </div>
   );
-}
-
-function portionOptions(drink: Drink): { value: string; label: string; price: number }[] {
-  if (drink.keg === 1) {
-    if (!Array.isArray(drink.cups)) return [];
-    return drink.cups.flatMap((entry, index) => {
-      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
-      const label = entry["label"];
-      const price = entry["price"];
-      if (typeof label !== "string" || typeof price !== "number") return [];
-      return [{ value: `cup${index}`, label, price }];
-    });
-  }
-  if (drink.goods === 1) {
-    const options = [{ value: "unit", label: drink.unit || "Unit", price: drink.full_price }];
-    if (drink.shot_ml > 0 && drink.shot_price > 0)
-      options.push({ value: "sub", label: drink.sub_unit || "Single", price: drink.shot_price });
-    return options.filter((option) => option.price > 0);
-  }
-  const options = [{ value: "full", label: "Full", price: drink.full_price }];
-  if (drink.divisible === 1 && drink.half_price > 0)
-    options.push({ value: "half", label: "Half", price: drink.half_price });
-  if (drink.divisible === 1 && drink.quarter_price > 0)
-    options.push({ value: "quarter", label: "Quarter", price: drink.quarter_price });
-  if (drink.shot_ml > 0 && drink.shot_price > 0)
-    options.push({ value: "shot", label: "Shot", price: drink.shot_price });
-  return options.filter((option) => option.price > 0);
 }
 
 function CounterView({

@@ -283,6 +283,11 @@ const productSchema = z.object({
     )
     .max(8),
   divisible: z.boolean(),
+  // True only when the form's stock fields (or size/category, which change
+  // how stock is interpreted) were actually edited. Updates omit stock_ml,
+  // open, and barrels unless this is set, so a price-only edit can no longer
+  // overwrite stock with the value captured when the form opened.
+  updateStock: z.boolean().optional(),
 });
 
 export const saveDrink = createServerFn({ method: "POST" })
@@ -290,6 +295,9 @@ export const saveDrink = createServerFn({ method: "POST" })
   .inputValidator((input) => productSchema.parse(input))
   .handler(async ({ data, context }) => {
     const { barId } = await requireBarOwner(context.supabase, context.userId);
+    // New products always set stock; updates only when the form says the
+    // stock fields changed (see updateStock in productSchema).
+    const applyStock = !data.id || data.updateStock === true;
     const row = {
       name: data.name,
       size: data.size,
@@ -298,20 +306,26 @@ export const saveDrink = createServerFn({ method: "POST" })
       quarter_price: data.quarterPrice,
       shot_ml: data.shotMl,
       shot_price: data.shotPrice,
-      stock_ml:
-        data.category === "keg"
-          ? data.initialStock + data.barrels * data.size
-          : data.initialStock * data.size,
-      open:
-        data.category === "keg" ? data.initialStock + data.barrels * data.size : data.initialStock,
       unit: data.unit,
       sub_unit: data.subUnit,
       cups: data.category === "keg" ? data.cups : [],
       keg: data.category === "keg" ? 1 : 0,
-      barrels: data.category === "keg" ? data.barrels : 0,
       goods: data.category === "goods" ? 1 : 0,
       divisible: data.divisible ? 1 : 0,
       barrel_ml: data.category === "keg" ? data.size : 50000,
+      ...(applyStock
+        ? {
+            stock_ml:
+              data.category === "keg"
+                ? data.initialStock + data.barrels * data.size
+                : data.initialStock * data.size,
+            open:
+              data.category === "keg"
+                ? data.initialStock + data.barrels * data.size
+                : data.initialStock,
+            barrels: data.category === "keg" ? data.barrels : 0,
+          }
+        : {}),
     };
     if (data.id) {
       const { data: updated, error } = await context.supabase

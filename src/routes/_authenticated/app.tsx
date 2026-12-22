@@ -1778,6 +1778,7 @@ type ProductValues = {
   subUnit: string;
   cups: CupOption[];
   divisible: boolean;
+  updateStock: boolean;
 };
 
 function readCups(drink: Drink | null): CupOption[] {
@@ -1827,6 +1828,19 @@ function ProductForm({
   const [subUnit, setSubUnit] = useState(drink?.sub_unit ?? "");
   const [cups, setCups] = useState<CupOption[]>(readCups(drink));
 
+  // Stock is only sent when it (or size/category, which change how stock is
+  // interpreted) was edited in this form — a price-only edit must not rewrite
+  // stock_ml with the value captured when the form opened.
+  const updateStock =
+    drink === null ||
+    type !== category ||
+    size !== drink.size ||
+    barrels !== (drink?.barrels ?? 0) ||
+    initialStock !==
+      (drink.keg === 1
+        ? Math.max(0, drink.stock_ml - drink.barrels * drink.barrel_ml)
+        : stockUnits(drink));
+
   return (
     <form
       className="section-block form-fields"
@@ -1847,6 +1861,7 @@ function ProductForm({
           subUnit,
           cups,
           divisible,
+          updateStock,
         });
       }}
     >

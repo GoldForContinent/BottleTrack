@@ -1837,7 +1837,7 @@ function ProductForm({
           unit,
           subUnit,
           cups,
-          divisible: type === "bottle",
+          divisible,
         });
       }}
     >

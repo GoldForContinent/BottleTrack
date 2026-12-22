@@ -1363,17 +1363,22 @@ function StockView({
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<Drink | null>(null);
   const [selectedId, setSelectedId] = useState(data.drinks[0]?.id ?? "");
-  const [quantity, setQuantity] = useState(1);
-  const [wasteQuantity, setWasteQuantity] = useState(1);
-  const [barrelQty, setBarrelQty] = useState(1);
-  const [targetBarrels, setTargetBarrels] = useState(data.drinks[0]?.barrels ?? 0);
-  const [counts, setCounts] = useState<Record<string, number>>({});
+  // Quantity fields are strings so they start blank and can be erased —
+  // number state used to snap back to a hardcoded 0 while typing.
+  const [quantity, setQuantity] = useState("");
+  const [wasteQuantity, setWasteQuantity] = useState("");
+  const [barrelQty, setBarrelQty] = useState("");
+  const [targetBarrels, setTargetBarrels] = useState(String(data.drinks[0]?.barrels ?? 0));
+  const [counts, setCounts] = useState<Record<string, string>>({});
   const [note, setNote] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const selected = data.drinks.find((drink) => drink.id === selectedId) ?? data.drinks[0];
 
-  useEffect(() => setTargetBarrels(selected?.barrels ?? 0), [selected?.barrels, selected?.id]);
+  useEffect(
+    () => setTargetBarrels(String(selected?.barrels ?? 0)),
+    [selected?.barrels, selected?.id],
+  );
 
   async function submitProduct(input: ProductValues) {
     setBusy(true);
@@ -1396,9 +1401,14 @@ function StockView({
     setBusy(true);
     try {
       await restockFn({
-        data: { drinkId: selected.id, quantity, note: "", operationId: crypto.randomUUID() },
+        data: {
+          drinkId: selected.id,
+          quantity: Number(quantity),
+          note: "",
+          operationId: crypto.randomUUID(),
+        },
       });
-      setQuantity(1);
+      setQuantity("");
       setMessage("Stock received.");
       await onRefresh();
     } catch (error) {
@@ -1416,12 +1426,12 @@ function StockView({
       await wasteFn({
         data: {
           drinkId: selected.id,
-          quantity: wasteQuantity,
+          quantity: Number(wasteQuantity),
           note: "",
           operationId: crypto.randomUUID(),
         },
       });
-      setWasteQuantity(1);
+      setWasteQuantity("");
       setMessage("Stock loss recorded.");
       await onRefresh();
     } catch (error) {
@@ -1453,7 +1463,8 @@ function StockView({
     if (!selected || selected.keg !== 1) return;
     setBusy(true);
     try {
-      const quantity = action === "add" ? barrelQty : action === "set" ? targetBarrels : 0;
+      const quantity =
+        action === "add" ? Number(barrelQty) : action === "set" ? Number(targetBarrels) : 0;
       await barrelFn({ data: { drinkId: selected.id, action, quantity } });
       setMessage(
         action === "tap"
@@ -1593,8 +1604,9 @@ function StockView({
                   type="number"
                   min="0.1"
                   step="0.1"
+                  required
                   value={quantity}
-                  onChange={(event) => setQuantity(Number(event.target.value))}
+                  onChange={(event) => setQuantity(event.target.value)}
                 />
               </Field>
               <Button type="submit" variant="outline" disabled={busy}>
@@ -1616,8 +1628,9 @@ function StockView({
                   type="number"
                   min="0.1"
                   step="0.1"
+                  required
                   value={wasteQuantity}
-                  onChange={(event) => setWasteQuantity(Number(event.target.value))}
+                  onChange={(event) => setWasteQuantity(event.target.value)}
                 />
               </Field>
               <Button type="submit" variant="outline" disabled={busy}>
@@ -1646,7 +1659,7 @@ function StockView({
                 min="1"
                 step="1"
                 value={barrelQty}
-                onChange={(event) => setBarrelQty(Math.max(1, Number(event.target.value) || 1))}
+                onChange={(event) => setBarrelQty(event.target.value)}
               />
             </Field>
             <Field label="Set reserve count">
@@ -1655,20 +1668,20 @@ function StockView({
                 min="0"
                 step="1"
                 value={targetBarrels}
-                onChange={(event) => setTargetBarrels(Math.max(0, Number(event.target.value) || 0))}
+                onChange={(event) => setTargetBarrels(event.target.value)}
               />
             </Field>
             <div className="wide button-row items-end">
               <Button
                 variant="outline"
-                disabled={busy || barrelQty < 1}
+                disabled={busy || !(Number(barrelQty) >= 1)}
                 onClick={() => void submitBarrels("add")}
               >
                 <Plus size={14} />
                 Receive sealed
               </Button>
               <Button variant="outline" disabled={busy} onClick={() => void submitBarrels("set")}>
-                Set reserve to {targetBarrels}
+                Set reserve to {Number(targetBarrels) || 0}
               </Button>
               <Button
                 disabled={busy || selected.barrels < 1}
@@ -1704,10 +1717,9 @@ function StockView({
                     type="number"
                     min="0"
                     step="0.1"
-                    value={counts[drink.id] ?? stockUnits(drink)}
-                    onChange={(event) =>
-                      setCounts({ ...counts, [drink.id]: Number(event.target.value) })
-                    }
+                    required
+                    value={counts[drink.id] ?? String(stockUnits(drink))}
+                    onChange={(event) => setCounts({ ...counts, [drink.id]: event.target.value })}
                   />
                 </div>
               ))}

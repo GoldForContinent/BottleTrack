@@ -304,7 +304,19 @@ const productSchema = z.object({
 
 export const saveDrink = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input) => productSchema.parse(input))
+  .inputValidator((input) => {
+    const parsed = productSchema.safeParse(input);
+    if (!parsed.success) {
+      // Surface a readable message instead of the raw Zod JSON dump.
+      const issue = parsed.error.issues[0];
+      throw new Error(
+        `Some product details are invalid — ${
+          issue ? `${issue.path.join(".") || "value"}: ${issue.message}` : "check the form."
+        }`,
+      );
+    }
+    return parsed.data;
+  })
   .handler(async ({ data, context }) => {
     const { barId } = await requireBarOwner(context.supabase, context.userId);
     // New products always set stock; updates only when the form says the

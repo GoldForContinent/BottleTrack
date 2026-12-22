@@ -1790,20 +1790,24 @@ function ProductForm({
   // New products default to divisible; existing ones read the integer flag
   // from the row (the payload schema accepts a boolean either way).
   const [divisible, setDivisible] = useState(drink ? drink.divisible === 1 : true);
-  const [size, setSize] = useState(drink?.size ?? 750);
-  const [fullPrice, setFullPrice] = useState(drink?.full_price ?? 0);
-  const [halfPrice, setHalfPrice] = useState(drink?.half_price ?? 0);
-  const [quarterPrice, setQuarterPrice] = useState(drink?.quarter_price ?? 0);
-  const [shotMl, setShotMl] = useState(drink?.shot_ml ?? 0);
-  const [shotPrice, setShotPrice] = useState(drink?.shot_price ?? 0);
+  // Numeric fields are strings so an empty box stays empty: new products
+  // start blank instead of with a hardcoded 0, and a value can be erased.
+  const [size, setSize] = useState(drink ? String(drink.size) : "750");
+  const [fullPrice, setFullPrice] = useState(drink ? String(drink.full_price) : "");
+  const [halfPrice, setHalfPrice] = useState(drink ? String(drink.half_price) : "");
+  const [quarterPrice, setQuarterPrice] = useState(drink ? String(drink.quarter_price) : "");
+  const [shotMl, setShotMl] = useState(drink ? String(drink.shot_ml) : "");
+  const [shotPrice, setShotPrice] = useState(drink ? String(drink.shot_price) : "");
   const [initialStock, setInitialStock] = useState(
     drink
-      ? drink.keg === 1
-        ? Math.max(0, drink.stock_ml - drink.barrels * drink.barrel_ml)
-        : stockUnits(drink)
-      : 0,
+      ? String(
+          drink.keg === 1
+            ? Math.max(0, drink.stock_ml - drink.barrels * drink.barrel_ml)
+            : stockUnits(drink),
+        )
+      : "",
   );
-  const [barrels, setBarrels] = useState(drink?.barrels ?? 0);
+  const [barrels, setBarrels] = useState(drink ? String(drink.barrels) : "");
   const [unit, setUnit] = useState(drink?.unit ?? "bottles");
   const [subUnit, setSubUnit] = useState(drink?.sub_unit ?? "");
   const [cups, setCups] = useState<CupOption[]>(readCups(drink));
@@ -1814,9 +1818,9 @@ function ProductForm({
   const updateStock =
     drink === null ||
     type !== category ||
-    size !== drink.size ||
-    barrels !== (drink?.barrels ?? 0) ||
-    initialStock !==
+    Number(size) !== drink.size ||
+    Number(barrels) !== (drink?.barrels ?? 0) ||
+    Number(initialStock) !==
       (drink.keg === 1
         ? Math.max(0, drink.stock_ml - drink.barrels * drink.barrel_ml)
         : stockUnits(drink));
@@ -1829,14 +1833,14 @@ function ProductForm({
         void onSave({
           name,
           category: type,
-          size,
-          fullPrice,
-          halfPrice,
-          quarterPrice,
-          shotMl,
-          shotPrice,
-          initialStock,
-          barrels,
+          size: Number(size),
+          fullPrice: Number(fullPrice),
+          halfPrice: Number(halfPrice),
+          quarterPrice: Number(quarterPrice),
+          shotMl: Number(shotMl),
+          shotPrice: Number(shotPrice),
+          initialStock: Number(initialStock),
+          barrels: Number(barrels),
           unit,
           subUnit,
           cups,
@@ -1896,7 +1900,7 @@ function ProductForm({
             min="1"
             step="1"
             value={size}
-            onChange={(event) => setSize(Number(event.target.value))}
+            onChange={(event) => setSize(event.target.value)}
           />
         </Field>
         <Field
@@ -1913,7 +1917,7 @@ function ProductForm({
             min="0"
             step="0.1"
             value={initialStock}
-            onChange={(event) => setInitialStock(Number(event.target.value))}
+            onChange={(event) => setInitialStock(event.target.value)}
           />
         </Field>
         {type === "keg" && (
@@ -1923,7 +1927,7 @@ function ProductForm({
               min="0"
               step="1"
               value={barrels}
-              onChange={(event) => setBarrels(Math.max(0, Number(event.target.value) || 0))}
+              onChange={(event) => setBarrels(event.target.value)}
             />
           </Field>
         )}
@@ -1935,9 +1939,7 @@ function ProductForm({
                 min={type === "goods" ? undefined : "0"}
                 value={type === "goods" ? unit : fullPrice}
                 onChange={(event) =>
-                  type === "goods"
-                    ? setUnit(event.target.value)
-                    : setFullPrice(Number(event.target.value))
+                  type === "goods" ? setUnit(event.target.value) : setFullPrice(event.target.value)
                 }
               />
             </Field>
@@ -1952,7 +1954,7 @@ function ProductForm({
                     type="number"
                     min="0"
                     value={shotMl}
-                    onChange={(event) => setShotMl(Number(event.target.value))}
+                    onChange={(event) => setShotMl(event.target.value)}
                   />
                 </Field>
                 <Field label="Sub-unit price · KES">
@@ -1960,7 +1962,7 @@ function ProductForm({
                     type="number"
                     min="0"
                     value={shotPrice}
-                    onChange={(event) => setShotPrice(Number(event.target.value))}
+                    onChange={(event) => setShotPrice(event.target.value)}
                   />
                 </Field>
               </>
@@ -1972,7 +1974,7 @@ function ProductForm({
                       type="number"
                       min="0"
                       value={halfPrice}
-                      onChange={(event) => setHalfPrice(Number(event.target.value))}
+                      onChange={(event) => setHalfPrice(event.target.value)}
                     />
                   </Field>
                   <Field label="Quarter · KES">
@@ -1980,7 +1982,7 @@ function ProductForm({
                       type="number"
                       min="0"
                       value={quarterPrice}
-                      onChange={(event) => setQuarterPrice(Number(event.target.value))}
+                      onChange={(event) => setQuarterPrice(event.target.value)}
                     />
                   </Field>
                   <Field label="Shot size · ml (optional)">
@@ -1988,7 +1990,7 @@ function ProductForm({
                       type="number"
                       min="0"
                       value={shotMl}
-                      onChange={(event) => setShotMl(Number(event.target.value))}
+                      onChange={(event) => setShotMl(event.target.value)}
                     />
                   </Field>
                   <Field label="Shot price · KES">
@@ -1996,7 +1998,7 @@ function ProductForm({
                       type="number"
                       min="0"
                       value={shotPrice}
-                      onChange={(event) => setShotPrice(Number(event.target.value))}
+                      onChange={(event) => setShotPrice(event.target.value)}
                     />
                   </Field>
                 </>
@@ -2039,7 +2041,8 @@ function ProductForm({
                   <Input
                     type="number"
                     min="1"
-                    value={cup.ml}
+                    required
+                    value={cup.ml === 0 ? "" : cup.ml}
                     onChange={(event) =>
                       setCups(
                         cups.map((item, i) =>
@@ -2052,8 +2055,9 @@ function ProductForm({
                 <Field label="Price · KES">
                   <Input
                     type="number"
-                    min="0"
-                    value={cup.price}
+                    min="1"
+                    required
+                    value={cup.price === 0 ? "" : cup.price}
                     onChange={(event) =>
                       setCups(
                         cups.map((item, i) =>

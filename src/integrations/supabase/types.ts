@@ -738,7 +738,7 @@ export type Database = {
     }
     Functions: {
       adjust_customer_debt: {
-        Args: { p_action: string; p_amount: number; p_name: string }
+        Args: { p_action: string; p_amount: number; p_method?: string; p_name: string }
         Returns: Json
       }
       admin_set_subscription: {
@@ -788,6 +788,8 @@ export type Database = {
           p_note?: string
           p_oid?: string
           p_qty: number
+          p_supplier?: string
+          p_unit_cost?: number
         }
         Returns: Json
       }
@@ -821,6 +823,7 @@ export type Database = {
           p_note?: string
           p_oid?: string
           p_qty: number
+          p_reason?: string
         }
         Returns: Json
       }
@@ -829,15 +832,22 @@ export type Database = {
         Args: { p_checkout_id: string; p_phone: string }
         Returns: Json
       }
-      save_stocktake: {
-        Args: { p_counts: Json; p_note?: string }
+      save_return: {
+        Args: { p_approved_by?: string; p_reason: string; p_sale_id: number }
         Returns: Json
       }
+      save_stocktake: {
+        Args: { p_counts: Json; p_note?: string; p_set_shelf?: boolean }
+        Returns: Json
+      }
+      shift_lock: { Args: { p_shift_id: string }; Returns: Json }
+      shift_unlock: { Args: { p_shift_id: string }; Returns: Json }
       start_new_business_day: { Args: never; Returns: Json }
       update_account_profile: {
         Args: { p_name: string; p_phone: string }
         Returns: Json
       }
+      verify_shift_pin: { Args: { p_pin: string; p_shift_id: string }; Returns: boolean }
     }
     Enums: {
       [_ in never]: never

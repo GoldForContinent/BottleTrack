@@ -11,10 +11,15 @@
 - [ ] Verify imported users, one real bar write/read flow, and private-data isolation after records are imported.
 
 ## Trust-first redesign
+
 - [ ] Rebuild the full Kaunta experience to match the supplied app's exact business flow and depth without removing capabilities.
 - [x] Preserve every current Kaunta capability while improving till speed, owner review, and legibility.
-- [ ] Move the offline outbox to IndexedDB, request persistent storage, fix sync races, and show pending-sale status.
+- [x] Move the offline outbox to IndexedDB, request persistent storage, fix sync races, and show pending-sale status.
 - [ ] Rebuild offline support with the guarded PWA workflow; self-host fonts and keep preview registration disabled.
 - [ ] Add app-managed per-phone/IP staff PIN attempt limits, plus owner approvals, shift cash-up, audit, and M-Pesa reconciliation.
 - [ ] Simplify the counter and owner desk, add high-contrast light mode, and reduce distracting animation and navigation.
 - [ ] Keep provider-dependent messaging and live M-Pesa verification pending until credentials and provider choices are available.
+
+## Maintenance
+
+- [ ] Decide the fate of the unused cost-of-goods database functions (`set_drink_cost`, `write_off_customer_debt`, `get_period_summary`): wire them into a COGS report with cost input UI, or drop them via a numbered `sql-migrations/` script.

@@ -5,8 +5,39 @@ import {
   PLAN_PRICES_CENTS,
   TRIAL_DURATION_MS,
   getSubscriptionStatus,
+  normalizeKenyanPhone,
+  portionOptions,
   stockUnits,
 } from "@/lib/kaunta.rules";
+import type { Tables } from "@/integrations/supabase/types";
+
+type DrinkRow = Tables<"drinks">;
+
+function drink(overrides: Partial<DrinkRow> = {}): DrinkRow {
+  return {
+    id: "d1",
+    bar_id: "b1",
+    name: "Tusker",
+    size: 750,
+    full_price: 1000,
+    half_price: 500,
+    quarter_price: 250,
+    shot_ml: 50,
+    shot_price: 200,
+    stock_ml: 7500,
+    open: 10,
+    sold_ml: 0,
+    unit: "bottles",
+    sub_unit: "SGL",
+    cups: [],
+    keg: 0,
+    goods: 0,
+    divisible: 1,
+    barrel_ml: 50000,
+    barrels: 0,
+    ...overrides,
+  };
+}
 
 describe("Kaunta subscription rules", () => {
   it("keeps the small-bar plan at KES 999 per month", () => {
@@ -34,9 +65,76 @@ describe("Kaunta subscription rules", () => {
     );
   });
 
+  it("prefers an active paid period over an overlapping trial", () => {
+    const day = 24 * 60 * 60 * 1000;
+    expect(getSubscriptionStatus(10 * day, 30 * day, 5 * day)).toBe("active");
+  });
+
+  it("grants grace after the paid period ends, then suspends", () => {
+    const day = 24 * 60 * 60 * 1000;
+    const periodEnd = 10 * day;
+    expect(getSubscriptionStatus(null, periodEnd, periodEnd + GRACE_DURATION_MS)).toBe("grace");
+    expect(getSubscriptionStatus(null, periodEnd, periodEnd + GRACE_DURATION_MS + 1)).toBe(
+      "suspended",
+    );
+  });
+
+  it("suspends when there is no trial and no paid period", () => {
+    expect(getSubscriptionStatus(null, null, 1)).toBe("suspended");
+  });
+
   it("counts bottle stock by bottles and keg stock by millilitres", () => {
     expect(stockUnits({ stock_ml: 1_500, size: 750, keg: 0 })).toBe(2);
     expect(stockUnits({ stock_ml: 50_000, size: 50_000, keg: 1 })).toBe(50_000);
+  });
+});
+
+describe("Kenyan phone normalization", () => {
+  it("reduces local, international, and formatted numbers to the last nine digits", () => {
+    expect(normalizeKenyanPhone("0712345678")).toBe("712345678");
+    expect(normalizeKenyanPhone("254712345678")).toBe("712345678");
+    expect(normalizeKenyanPhone("+254 712 345 678")).toBe("712345678");
+    expect(normalizeKenyanPhone("71234567")).toBe("71234567");
+  });
+});
+
+describe("Portion options", () => {
+  it("offers full, half, quarter, and shot for a divisible bottle", () => {
+    const options = portionOptions(drink());
+    expect(options.map((option) => option.value)).toEqual(["full", "half", "quarter", "shot"]);
+    expect(options[0]).toEqual({ value: "full", label: "Full", price: 1000 });
+  });
+
+  it("hides half and quarter when the bottle is not divisible", () => {
+    const options = portionOptions(drink({ divisible: 0 }));
+    expect(options.map((option) => option.value)).toEqual(["full", "shot"]);
+  });
+
+  it("drops portions priced at zero", () => {
+    const options = portionOptions(
+      drink({ full_price: 0, half_price: 0, quarter_price: 0, shot_ml: 0, shot_price: 0 }),
+    );
+    expect(options).toEqual([]);
+  });
+
+  it("lists goods by unit and skips the sub-unit when it has no price", () => {
+    const options = portionOptions(drink({ goods: 1, shot_ml: 0, shot_price: 0 }));
+    expect(options.map((option) => option.value)).toEqual(["unit"]);
+    expect(options[0]?.label).toBe("bottles");
+  });
+
+  it("uses cup entries for kegs and skips malformed cups", () => {
+    const options = portionOptions(
+      drink({
+        keg: 1,
+        cups: [{ label: "Big", ml: 300, price: 250 }, null, { label: 42, ml: 1, price: 2 }],
+      }),
+    );
+    expect(options).toEqual([{ value: "cup0", label: "Big", price: 250 }]);
+  });
+
+  it("returns no portions for a keg with a non-array cups value", () => {
+    expect(portionOptions(drink({ keg: 1, cups: { broken: true } }))).toEqual([]);
   });
 });
 

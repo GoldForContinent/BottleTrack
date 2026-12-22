@@ -82,6 +82,7 @@ import {
   formatKes,
   getSubscriptionStatus,
   normalizeKenyanPhone,
+  portionOptions,
   stockUnits,
 } from "@/lib/kaunta.rules";
 import {
@@ -114,13 +115,22 @@ const dashboardQuery = queryOptions({
       const { data } = await supabase.auth.getSession();
       const userId = data.session?.user.id;
       if (!navigator.onLine && userId) {
-        const cached = window.localStorage.getItem(`kaunta:dashboard:${userId}`);
-        if (cached) return JSON.parse(cached) as Dashboard;
+        try {
+          const cached = window.localStorage.getItem(`kaunta:dashboard:${userId}`);
+          if (cached) return JSON.parse(cached) as Dashboard;
+        } catch {
+          // Corrupt or unreadable cache — fall through to a network fetch.
+        }
       }
     }
     const result = await getDashboard();
     if (typeof window !== "undefined") {
-      window.localStorage.setItem(`kaunta:dashboard:${result.user.id}`, JSON.stringify(result));
+      try {
+        window.localStorage.setItem(`kaunta:dashboard:${result.user.id}`, JSON.stringify(result));
+      } catch {
+        // Quota exceeded or storage blocked: the in-memory result still works;
+        // a failed cache write must never fail the dashboard query itself.
+      }
     }
     return result;
   },
@@ -989,33 +999,6 @@ function OverviewView({
   );
 }
 
-function portionOptions(drink: Drink): { value: string; label: string; price: number }[] {
-  if (drink.keg === 1) {
-    if (!Array.isArray(drink.cups)) return [];
-    return drink.cups.flatMap((entry, index) => {
-      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
-      const label = entry["label"];
-      const price = entry["price"];
-      if (typeof label !== "string" || typeof price !== "number") return [];
-      return [{ value: `cup${index}`, label, price }];
-    });
-  }
-  if (drink.goods === 1) {
-    const options = [{ value: "unit", label: drink.unit || "Unit", price: drink.full_price }];
-    if (drink.shot_ml > 0 && drink.shot_price > 0)
-      options.push({ value: "sub", label: drink.sub_unit || "Single", price: drink.shot_price });
-    return options.filter((option) => option.price > 0);
-  }
-  const options = [{ value: "full", label: "Full", price: drink.full_price }];
-  if (drink.divisible === 1 && drink.half_price > 0)
-    options.push({ value: "half", label: "Half", price: drink.half_price });
-  if (drink.divisible === 1 && drink.quarter_price > 0)
-    options.push({ value: "quarter", label: "Quarter", price: drink.quarter_price });
-  if (drink.shot_ml > 0 && drink.shot_price > 0)
-    options.push({ value: "shot", label: "Shot", price: drink.shot_price });
-  return options.filter((option) => option.price > 0);
-}
-
 function CounterView({
   data,
   round,
@@ -1083,7 +1066,7 @@ function CounterView({
       if (existing) {
         return current.map((line) =>
           line.operationId === existing.operationId
-            ? { ...line, quantity: line.quantity + amount }
+            ? { ...line, quantity: Math.min(100, line.quantity + amount) }
             : line,
         );
       }
@@ -1206,7 +1189,7 @@ function CounterView({
                       max={100}
                       value={quantity}
                       onChange={(event) =>
-                        setQuantity(Math.max(1, Number(event.target.value) || 1))
+                        setQuantity(Math.min(100, Math.max(1, Number(event.target.value) || 1)))
                       }
                     />
                   </Field>
@@ -1297,7 +1280,7 @@ function CounterView({
                           setRound(
                             round.map((item) =>
                               item.operationId === line.operationId
-                                ? { ...item, quantity: item.quantity + 1 }
+                                ? { ...item, quantity: Math.min(100, item.quantity + 1) }
                                 : item,
                             ),
                           )
@@ -1769,6 +1752,7 @@ type ProductValues = {
   subUnit: string;
   cups: CupOption[];
   divisible: boolean;
+  updateStock: boolean;
 };
 
 function readCups(drink: Drink | null): CupOption[] {
@@ -1799,9 +1783,9 @@ function ProductForm({
     drink?.keg === 1 ? "keg" : drink?.goods === 1 ? "goods" : "bottle";
   const [name, setName] = useState(drink?.name ?? "");
   const [type, setType] = useState<ProductValues["category"]>(category);
-  const [divisible, setDivisible] = useState(
-    drink ? drink.divisible === 1 || drink.divisible === true : true,
-  );
+  // New products default to divisible; existing ones read the integer flag
+  // from the row (the payload schema accepts a boolean either way).
+  const [divisible, setDivisible] = useState(drink ? drink.divisible === 1 : true);
   const [size, setSize] = useState(drink?.size ?? 750);
   const [fullPrice, setFullPrice] = useState(drink?.full_price ?? 0);
   const [halfPrice, setHalfPrice] = useState(drink?.half_price ?? 0);
@@ -1819,6 +1803,19 @@ function ProductForm({
   const [unit, setUnit] = useState(drink?.unit ?? "bottles");
   const [subUnit, setSubUnit] = useState(drink?.sub_unit ?? "");
   const [cups, setCups] = useState<CupOption[]>(readCups(drink));
+
+  // Stock is only sent when it (or size/category, which change how stock is
+  // interpreted) was edited in this form — a price-only edit must not rewrite
+  // stock_ml with the value captured when the form opened.
+  const updateStock =
+    drink === null ||
+    type !== category ||
+    size !== drink.size ||
+    barrels !== (drink?.barrels ?? 0) ||
+    initialStock !==
+      (drink.keg === 1
+        ? Math.max(0, drink.stock_ml - drink.barrels * drink.barrel_ml)
+        : stockUnits(drink));
 
   return (
     <form
@@ -1840,6 +1837,7 @@ function ProductForm({
           subUnit,
           cups,
           divisible: type === "bottle" ? divisible : false,
+          updateStock,
         });
       }}
     >
@@ -2174,9 +2172,12 @@ function HistoryView({ data, onRefresh }: { data: Dashboard; onRefresh: () => Pr
   const returnFn = useServerFn(returnSale);
   const reportFn = useServerFn(getSalesReport);
   const [rows, setRows] = useState<Sale[]>(data.recentSales);
+  const [customReport, setCustomReport] = useState(false);
   const [message, setMessage] = useState("");
   const [busyId, setBusyId] = useState<number | null>(null);
-  useEffect(() => setRows(data.recentSales), [data.recentSales]);
+  useEffect(() => {
+    if (!customReport) setRows(data.recentSales);
+  }, [data.recentSales, customReport]);
 
   async function loadToday() {
     const start = new Date();
@@ -2184,8 +2185,16 @@ function HistoryView({ data, onRefresh }: { data: Dashboard; onRefresh: () => Pr
     const end = new Date();
     end.setHours(23, 59, 59, 999);
     try {
-      const result = await reportFn({ data: { from: start.getTime(), until: end.getTime() } });
-      setRows(result);
+      const { sales, truncated } = await reportFn({
+        data: { from: start.getTime(), until: end.getTime() },
+      });
+      setRows(sales);
+      setCustomReport(true);
+      setMessage(
+        truncated
+          ? "Showing the most recent 4,000 sales for today — load a narrower range for the full list."
+          : "",
+      );
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not load today’s report.");
     }
@@ -2328,12 +2337,18 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
   const [staffName, setStaffName] = useState("");
   const [staffPhone, setStaffPhone] = useState("");
   const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
-  const [plan, setPlan] = useState<"small" | "club">(
-    data.subscription?.plan === "club" ? "club" : "small",
-  );
-  const [payMode, setPayMode] = useState<"manual" | "stk">(
-    data.subscription?.pay_mode === "stk" ? "stk" : "manual",
-  );
+  // Prefer the saved subscription; otherwise fall back to the plan chosen on
+  // the landing-page signup form (stored in account metadata).
+  const initialPlan: "small" | "club" =
+    data.subscription?.plan === "club" || (!data.subscription && data.signupPlan === "club")
+      ? "club"
+      : "small";
+  const initialPayMode: "manual" | "stk" =
+    data.subscription?.pay_mode === "stk" || (!data.subscription && data.signupPayMode === "stk")
+      ? "stk"
+      : "manual";
+  const [plan, setPlan] = useState<"small" | "club">(initialPlan);
+  const [payMode, setPayMode] = useState<"manual" | "stk">(initialPayMode);
   const [manualRef, setManualRef] = useState("");
   const [mpesaPhone, setMpesaPhone] = useState(data.profile.phone);
   const [paymentInfo, setPaymentInfo] = useState<{
@@ -2436,10 +2451,15 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
     try {
       const from = new Date(`${dateFrom}T00:00:00`).getTime();
       const until = new Date(`${dateTo}T23:59:59.999`).getTime();
-      const rows = await salesReportFn({ data: { from, until } });
-      setReportRows(rows.filter((sale) => !sale.drink.startsWith("_")));
+      const { sales, truncated } = await salesReportFn({ data: { from, until } });
+      const visible = sales.filter((sale) => !sale.drink.startsWith("_"));
+      setReportRows(visible);
       setMessage(
-        `Loaded ${rows.filter((sale) => !sale.drink.startsWith("_")).length} sale records.`,
+        `Loaded ${visible.length} sale records${
+          truncated
+            ? " — capped at the most recent 4,000; narrow the date range for a complete report"
+            : "."
+        }`,
       );
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not load the report.");

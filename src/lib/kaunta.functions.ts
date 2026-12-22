@@ -115,11 +115,16 @@ export const getDashboard = createServerFn({ method: "GET" })
         .select("*")
         .eq("bar_id", barId)
         .order("amount", { ascending: false }),
+      // Recent-sales snapshot for today's totals, favorites, and the history
+      // tab. This query was previously unbounded: the payload grew with every
+      // sale ever made and eventually overflowed the browser's localStorage
+      // cache, which made dashboard loads fail even while online.
       context.supabase
         .from("sales")
         .select("*")
         .eq("bar_id", barId)
-        .order("t", { ascending: false }),
+        .order("t", { ascending: false })
+        .limit(2000),
       context.supabase.from("staff_roster").select("*").eq("bar_id", barId).order("full_name"),
       context.supabase
         .from("shifts")
@@ -184,12 +189,24 @@ export const getDashboard = createServerFn({ method: "GET" })
     if (dataErrors.some(Boolean))
       throw new Error("The bar ledger could not be loaded. Please try again.");
 
+    // Owners who picked a plan on the landing page before a subscription row
+    // exists: expose that signup choice so the owner desk can preselect it.
+    const signupMeta = authResult.user.user_metadata ?? {};
+    const signupPlan =
+      signupMeta["plan"] === "club" || signupMeta["plan"] === "small" ? signupMeta["plan"] : null;
+    const signupPayMode =
+      signupMeta["pay_mode"] === "stk" || signupMeta["pay_mode"] === "manual"
+        ? signupMeta["pay_mode"]
+        : null;
+
     return {
       user: { id: authResult.user.id, email: authResult.user.email ?? "" },
       profile,
       role,
       bar: barRes.data,
       subscription: subscriptionRes.data,
+      signupPlan,
+      signupPayMode,
       drinks: drinksRes.data ?? [],
       debts: debtsRes.data ?? [],
       recentSales: salesRes.data ?? [],
@@ -278,6 +295,11 @@ const productSchema = z.object({
     )
     .max(8),
   divisible: z.boolean(),
+  // True only when the form's stock fields (or size/category, which change
+  // how stock is interpreted) were actually edited. Updates omit stock_ml,
+  // open, and barrels unless this is set, so a price-only edit can no longer
+  // overwrite stock with the value captured when the form opened.
+  updateStock: z.boolean().optional(),
 });
 
 export const saveDrink = createServerFn({ method: "POST" })
@@ -285,6 +307,9 @@ export const saveDrink = createServerFn({ method: "POST" })
   .inputValidator((input) => productSchema.parse(input))
   .handler(async ({ data, context }) => {
     const { barId } = await requireBarOwner(context.supabase, context.userId);
+    // New products always set stock; updates only when the form says the
+    // stock fields changed (see updateStock in productSchema).
+    const applyStock = !data.id || data.updateStock === true;
     const row = {
       name: data.name,
       size: data.size,
@@ -293,20 +318,26 @@ export const saveDrink = createServerFn({ method: "POST" })
       quarter_price: data.quarterPrice,
       shot_ml: data.shotMl,
       shot_price: data.shotPrice,
-      stock_ml:
-        data.category === "keg"
-          ? data.initialStock + data.barrels * data.size
-          : data.initialStock * data.size,
-      open:
-        data.category === "keg" ? data.initialStock + data.barrels * data.size : data.initialStock,
       unit: data.unit,
       sub_unit: data.subUnit,
       cups: data.category === "keg" ? data.cups : [],
       keg: data.category === "keg" ? 1 : 0,
-      barrels: data.category === "keg" ? data.barrels : 0,
       goods: data.category === "goods" ? 1 : 0,
       divisible: data.divisible ? 1 : 0,
       barrel_ml: data.category === "keg" ? data.size : 50000,
+      ...(applyStock
+        ? {
+            stock_ml:
+              data.category === "keg"
+                ? data.initialStock + data.barrels * data.size
+                : data.initialStock * data.size,
+            open:
+              data.category === "keg"
+                ? data.initialStock + data.barrels * data.size
+                : data.initialStock,
+            barrels: data.category === "keg" ? data.barrels : 0,
+          }
+        : {}),
     };
     if (data.id) {
       const { data: updated, error } = await context.supabase
@@ -484,11 +515,13 @@ export const verifyShiftPin = createServerFn({ method: "POST" })
 export const saveReturn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) =>
-    z.object({
-      saleId: z.number().int().positive(),
-      reason: z.string().max(120).default(""),
-      approvedBy: z.string().max(60).default(""),
-    }),
+    z
+      .object({
+        saleId: z.number().int().positive(),
+        reason: z.string().max(120).default(""),
+        approvedBy: z.string().max(60).default(""),
+      })
+      .parse(input),
   )
   .handler(async ({ data, context }) => {
     const { data: result, error } = await context.supabase.rpc("save_return", {
@@ -946,7 +979,10 @@ export const getSalesReport = createServerFn({ method: "GET" })
       .gte("t", data.from)
       .lte("t", data.until)
       .order("t", { ascending: false })
-      .limit(4000);
+      .limit(4001);
     if (error) throw new Error("The selected sales period could not be loaded.");
-    return sales ?? [];
+    const rows = sales ?? [];
+    // One extra row lets callers tell a capped window from a complete one
+    // instead of silently reporting a partial period as full.
+    return { sales: rows.slice(0, 4000), truncated: rows.length > 4000 };
   });

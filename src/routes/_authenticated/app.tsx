@@ -1,6 +1,7 @@
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
   type Dispatch,
   type FormEvent,
@@ -20,6 +21,7 @@ import {
   BookOpen,
   Boxes,
   Check,
+  ChevronDown,
   CircleDollarSign,
   ClipboardCheck,
   CloudOff,
@@ -43,6 +45,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -1370,6 +1373,20 @@ function StockView({
   const [barrelQty, setBarrelQty] = useState("");
   const [targetBarrels, setTargetBarrels] = useState(String(data.drinks[0]?.barrels ?? 0));
   const [counts, setCounts] = useState<Record<string, string>>({});
+  // Receive/waste live in a panel opened from the sticky section header so
+  // the forms never sit below a long product list.
+  const [adjustPanel, setAdjustPanel] = useState<null | "receive" | "waste">(null);
+  const panelAnchorRef = useRef<HTMLDivElement>(null);
+
+  function revealPanel() {
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    requestAnimationFrame(() =>
+      panelAnchorRef.current?.scrollIntoView({
+        behavior: reduceMotion ? "auto" : "smooth",
+        block: "start",
+      }),
+    );
+  }
   const [note, setNote] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1482,36 +1499,145 @@ function StockView({
   return (
     <>
       <div className="section-block section-first">
-        <div className="section-head">
+        <div className="section-head stock-actions">
           <div>
             <h2>Products on hand</h2>
             <p>Keep prices and available stock current</p>
           </div>
-          {role === "owner" && (
-            <Button
-              size="sm"
-              onClick={() => {
+          <div className="button-row">
+            {role === "owner" && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  const opening = !showForm;
+                  setEditing(null);
+                  setAdjustPanel(null);
+                  setShowForm(opening);
+                  if (opening) revealPanel();
+                }}
+              >
+                <PackagePlus size={15} />
+                Add product
+              </Button>
+            )}
+            {data.drinks.length > 0 && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  const opening = adjustPanel === null;
+                  setShowForm(false);
+                  setEditing(null);
+                  setAdjustPanel(opening ? "receive" : null);
+                  if (opening) revealPanel();
+                }}
+              >
+                <ArrowDownToLine size={15} />
+                Receive stock
+              </Button>
+            )}
+          </div>
+        </div>
+        <div className="stock-panel-anchor" ref={panelAnchorRef}>
+          {showForm && role === "owner" && (
+            <ProductForm
+              key={editing?.id ?? "new"}
+              drink={editing}
+              busy={busy}
+              onCancel={() => {
+                setShowForm(false);
                 setEditing(null);
-                setShowForm((open) => !open);
               }}
+              onSave={submitProduct}
+            />
+          )}
+          {adjustPanel && data.drinks.length > 0 && (
+            <form
+              className="section-block form-fields"
+              onSubmit={adjustPanel === "receive" ? submitRestock : submitWaste}
             >
-              <PackagePlus size={15} />
-              Add product
-            </Button>
+              <div className="button-row">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={adjustPanel === "receive" ? "secondary" : "outline"}
+                  aria-pressed={adjustPanel === "receive"}
+                  onClick={() => setAdjustPanel("receive")}
+                >
+                  <ArrowDownToLine size={14} />
+                  Receive
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={adjustPanel === "waste" ? "secondary" : "outline"}
+                  aria-pressed={adjustPanel === "waste"}
+                  onClick={() => setAdjustPanel("waste")}
+                >
+                  <X size={14} />
+                  Record waste
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="ml-auto"
+                  onClick={() => setAdjustPanel(null)}
+                >
+                  Close
+                </Button>
+              </div>
+              <Field label="Product">
+                <Select value={selected?.id ?? ""} onValueChange={setSelectedId}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {data.drinks.map((drink) => (
+                      <SelectItem key={drink.id} value={drink.id}>
+                        {drink.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field label={`Quantity · ${selected?.keg ? "ml" : selected?.unit || "units"}`}>
+                {adjustPanel === "receive" ? (
+                  <Input
+                    type="number"
+                    min="0.1"
+                    step="0.1"
+                    required
+                    value={quantity}
+                    onChange={(event) => setQuantity(event.target.value)}
+                  />
+                ) : (
+                  <Input
+                    type="number"
+                    min="0.1"
+                    step="0.1"
+                    required
+                    value={wasteQuantity}
+                    onChange={(event) => setWasteQuantity(event.target.value)}
+                  />
+                )}
+              </Field>
+              <Button type="submit" variant="outline" disabled={busy}>
+                {adjustPanel === "receive" ? (
+                  <>
+                    <Plus size={14} />
+                    Receive stock
+                  </>
+                ) : (
+                  <>
+                    <X size={14} />
+                    Record stock loss
+                  </>
+                )}
+              </Button>
+            </form>
           )}
         </div>
-        {showForm && role === "owner" && (
-          <ProductForm
-            key={editing?.id ?? "new"}
-            drink={editing}
-            busy={busy}
-            onCancel={() => {
-              setShowForm(false);
-              setEditing(null);
-            }}
-            onSave={submitProduct}
-          />
-        )}
         {message && (
           <p className="inline-message success mb-3" role="status">
             {message}
@@ -1575,72 +1701,6 @@ function StockView({
         )}
       </div>
 
-      {data.drinks.length > 0 && (
-        <div className="content-columns">
-          <section className="section-block">
-            <div className="section-head">
-              <div>
-                <h2>Receive stock</h2>
-                <p>Add stock to the ledger</p>
-              </div>
-            </div>
-            <form className="form-fields" onSubmit={submitRestock}>
-              <Field label="Product">
-                <Select value={selected?.id ?? ""} onValueChange={setSelectedId}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {data.drinks.map((drink) => (
-                      <SelectItem key={drink.id} value={drink.id}>
-                        {drink.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
-              <Field label={`Quantity · ${selected?.keg ? "ml" : selected?.unit || "units"}`}>
-                <Input
-                  type="number"
-                  min="0.1"
-                  step="0.1"
-                  required
-                  value={quantity}
-                  onChange={(event) => setQuantity(event.target.value)}
-                />
-              </Field>
-              <Button type="submit" variant="outline" disabled={busy}>
-                <Plus size={14} />
-                Receive stock
-              </Button>
-            </form>
-          </section>
-          <section className="section-block">
-            <div className="section-head">
-              <div>
-                <h2>Record waste</h2>
-                <p>Track spills or damaged stock</p>
-              </div>
-            </div>
-            <form className="form-fields" onSubmit={submitWaste}>
-              <Field label={`Quantity · ${selected?.keg ? "ml" : selected?.unit || "units"}`}>
-                <Input
-                  type="number"
-                  min="0.1"
-                  step="0.1"
-                  required
-                  value={wasteQuantity}
-                  onChange={(event) => setWasteQuantity(event.target.value)}
-                />
-              </Field>
-              <Button type="submit" variant="outline" disabled={busy}>
-                Record stock loss
-              </Button>
-            </form>
-          </section>
-        </div>
-      )}
-
       {role === "owner" && selected?.keg === 1 && (
         <div className="section-block">
           <div className="section-head">
@@ -1695,59 +1755,66 @@ function StockView({
       )}
 
       {role === "owner" && data.drinks.length > 0 && (
-        <div className="section-block">
+        <Collapsible defaultOpen={false} className="section-block">
           <div className="section-head">
             <div>
               <h2>Count the shelf</h2>
               <p>Save a physical count and reset available stock</p>
             </div>
-            <ClipboardCheck size={18} />
+            <CollapsibleTrigger asChild>
+              <Button variant="outline" size="sm" className="count-trigger">
+                Count now
+                <ChevronDown size={14} />
+              </Button>
+            </CollapsibleTrigger>
           </div>
-          <form className="form-fields" onSubmit={submitTake}>
-            <div className="data-list">
-              {data.drinks.map((drink) => (
-                <div className="data-row" key={drink.id}>
-                  <div className="data-row-main">
-                    <strong>{drink.name}</strong>
-                    <span>{drink.keg ? "Count the total ml" : drink.unit || "Count units"}</span>
+          <CollapsibleContent>
+            <form className="form-fields" onSubmit={submitTake}>
+              <div className="data-list">
+                {data.drinks.map((drink) => (
+                  <div className="data-row" key={drink.id}>
+                    <div className="data-row-main">
+                      <strong>{drink.name}</strong>
+                      <span>{drink.keg ? "Count the total ml" : drink.unit || "Count units"}</span>
+                    </div>
+                    <Input
+                      aria-label={`Count ${drink.name}`}
+                      className="max-w-32"
+                      type="number"
+                      min="0"
+                      step="0.1"
+                      required
+                      value={counts[drink.id] ?? String(stockUnits(drink))}
+                      onChange={(event) => setCounts({ ...counts, [drink.id]: event.target.value })}
+                    />
                   </div>
-                  <Input
-                    aria-label={`Count ${drink.name}`}
-                    className="max-w-32"
-                    type="number"
-                    min="0"
-                    step="0.1"
-                    required
-                    value={counts[drink.id] ?? String(stockUnits(drink))}
-                    onChange={(event) => setCounts({ ...counts, [drink.id]: event.target.value })}
-                  />
-                </div>
-              ))}
-            </div>
-            <Field label="Note (optional)">
-              <Input
-                value={note}
-                onChange={(event) => setNote(event.target.value)}
-                maxLength={120}
-              />
-            </Field>
-            <Button type="submit" disabled={busy}>
-              <ClipboardCheck size={15} />
-              Save shelf count
-            </Button>
-          </form>
-          {data.stocktakes.slice(0, 4).map((take) => (
-            <div className="data-row" key={take.id}>
-              <div className="data-row-main">
-                <strong>Shelf count</strong>
-                <span>
-                  {new Date(take.t).toLocaleString("en-KE")} · {take.by_name || "Owner"}
-                </span>
+                ))}
               </div>
-              <span className="metric-note">{take.note || "Saved"}</span>
-            </div>
-          ))}
-        </div>
+              <Field label="Note (optional)">
+                <Input
+                  value={note}
+                  onChange={(event) => setNote(event.target.value)}
+                  maxLength={120}
+                />
+              </Field>
+              <Button type="submit" disabled={busy}>
+                <ClipboardCheck size={15} />
+                Save shelf count
+              </Button>
+            </form>
+            {data.stocktakes.slice(0, 4).map((take) => (
+              <div className="data-row" key={take.id}>
+                <div className="data-row-main">
+                  <strong>Shelf count</strong>
+                  <span>
+                    {new Date(take.t).toLocaleString("en-KE")} · {take.by_name || "Owner"}
+                  </span>
+                </div>
+                <span className="metric-note">{take.note || "Saved"}</span>
+              </div>
+            ))}
+          </CollapsibleContent>
+        </Collapsible>
       )}
     </>
   );

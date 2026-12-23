@@ -212,13 +212,19 @@ function AppPage() {
     deni: number;
   } | null>(null);
   const [varianceNote, setVarianceNote] = useState("");
-  // Live gap between the counted figures and the system's expectation —
-  // the explanation field only appears when this is true.
+  // Live gap between the counted figures and the system's expectation.
   const closeDiffers =
     closeExpected !== null &&
     ((Number(closeCash) || 0) !== closeExpected.cash ||
       (Number(closeMpesa) || 0) !== closeExpected.mpesa ||
       (Number(closeDebt) || 0) !== closeExpected.deni);
+  // The explanation field must never flicker: it stays hidden until the
+  // expected lookup has settled AND a real difference exists, then latches
+  // visible until the form closes (clearing the difference back does not
+  // make it vanish mid-edit).
+  const [expectedSettled, setExpectedSettled] = useState(false);
+  const [noteShown, setNoteShown] = useState(false);
+  const showNote = expectedSettled && (closeExpected === null || closeDiffers || noteShown);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [lightMode, setLightMode] = useState(false);
@@ -292,6 +298,12 @@ function AppPage() {
       window.removeEventListener("offline", updateNetwork);
     };
   }, [data.bar, queryClient, recordSaleFn, storageKey]);
+
+  // Once a real difference has appeared, keep the explanation field
+  // visible until the form closes — it must never vanish mid-edit.
+  useEffect(() => {
+    if (closeDiffers) setNoteShown(true);
+  }, [closeDiffers]);
 
   const refresh = async () => {
     await queryClient.invalidateQueries({ queryKey: ["kaunta", "dashboard"] });
@@ -502,6 +514,12 @@ function AppPage() {
       await refresh();
       setNotice("Shift closed with the counted till totals.");
     } catch (error) {
+      // The server computes its own expected totals (a sale may have landed
+      // between pre-fill and submit) — if it demands an explanation, reveal
+      // the field so the operator can type it.
+      if (error instanceof Error && error.message.includes("explanation")) {
+        setNoteShown(true);
+      }
       setNotice(error instanceof Error ? error.message : "Could not close the shift.");
     } finally {
       setBusy(false);
@@ -673,6 +691,8 @@ function AppPage() {
                     if (opening && currentShift) {
                       // Pre-fill the counted fields with what the system
                       // expects — the operator corrects to the physical count.
+                      setExpectedSettled(false);
+                      setNoteShown(false);
                       const shiftId = currentShift.id;
                       void shiftExpectedFn({ data: { shiftId } })
                         .then((expected) => {
@@ -685,13 +705,17 @@ function AppPage() {
                           setCloseMpesa(String(expected.expected_mpesa));
                           setCloseDebt(String(expected.expected_deni));
                           setVarianceNote("");
+                          setExpectedSettled(true);
                         })
                         .catch(() => {
-                          // Lookup failed — manual entry still works.
+                          // Lookup failed — manual entry still works, and the
+                          // explanation field stays available because the
+                          // server may still require it.
                           setCloseExpected(null);
                           setCloseCash("");
                           setCloseMpesa("");
                           setCloseDebt("");
+                          setExpectedSettled(true);
                         });
                     }
                   }}
@@ -769,7 +793,7 @@ function AppPage() {
                 />
                 {closeExpectedHint(closeExpected?.deni ?? null, Number(closeDebt) || 0)}
               </Field>
-              {(closeExpected === null || closeDiffers) && (
+              {showNote && (
                 <Field label="Why the difference? (required when totals don't match)">
                   <Input
                     value={varianceNote}

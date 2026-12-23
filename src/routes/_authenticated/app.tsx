@@ -572,6 +572,7 @@ function AppPage() {
           {activeTab === "overview" && (
             <div className="metric-grid metrics-three section-first">
               <Metric
+                className="metric-hero"
                 label="Cash today"
                 value={formatKes(collectedCash)}
                 note={`${salesToday.filter((sale) => sale.pay === "cash" && sale.price > 0).length} sales`}
@@ -886,9 +887,19 @@ function SetupAccount({
   );
 }
 
-function Metric({ label, value, note }: { label: string; value: string; note: string }) {
+function Metric({
+  label,
+  value,
+  note,
+  className,
+}: {
+  label: string;
+  value: string;
+  note: string;
+  className?: string;
+}) {
   return (
-    <div className="metric">
+    <div className={`metric${className ? ` ${className}` : ""}`}>
       <p className="metric-label">{label}</p>
       <p className="metric-value">{value}</p>
       <p className="metric-note">{note}</p>

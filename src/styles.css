@@ -46,6 +46,9 @@
   --color-positive: var(--positive);
   --color-warning: var(--warning);
   --color-ledger-line: var(--ledger-line);
+  /* Card elevation: soft paper shadow in light mode; in dark mode the
+     shadow is naturally invisible and cards lean on surface contrast. */
+  --shadow-card: 0 1px 2px rgb(28 25 23 / 0.05), 0 8px 22px rgb(28 25 23 / 0.06);
   --font-display: "Fraunces", Georgia, serif;
   --font-sans: "Inter", system-ui, sans-serif;
 }
@@ -335,13 +338,17 @@
   }
   .inline-message {
     border-left: 3px solid var(--destructive);
-    padding: 9px 11px;
+    border-radius: 0 8px 8px 0;
+    background: color-mix(in oklab, var(--destructive) 10%, transparent);
+    padding: 9px 12px;
     color: var(--destructive);
     font-size: 12px;
+    font-weight: 600;
     line-height: 1.5;
   }
   .inline-message.success {
     border-color: var(--positive);
+    background: color-mix(in oklab, var(--positive) 10%, transparent);
     color: var(--positive);
   }
   .public-footnote {
@@ -421,32 +428,46 @@
   .metric-grid {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 10px;
+    gap: 12px;
     margin-bottom: 26px;
   }
   .metric-grid.metrics-three {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+  /* Cards, not boxes: elevation replaces the old 1px border so the eye
+     groups by surface instead of scanning a grid of lines. */
   .metric {
     min-width: 0;
-    border: 1px solid var(--ledger-line);
-    border-radius: 6px;
-    padding: 15px;
+    border-radius: 12px;
+    padding: 16px;
     background: var(--card);
+    box-shadow:
+      var(--shadow-card),
+      inset 0 0 0 1px rgb(255 255 255 / 0.05);
   }
   .metric-label {
     color: var(--muted-foreground);
-    font-size: 12px;
-    font-weight: 800;
-    letter-spacing: 0;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
     text-transform: uppercase;
   }
   .metric-value {
     margin-top: 9px;
     overflow-wrap: anywhere;
     font-family: var(--font-display);
-    font-size: 24px;
+    font-size: 27px;
     font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  /* The one number to read first on the Overview. */
+  .metric.metric-hero .metric-value {
+    font-size: 42px;
+    line-height: 1.05;
+    color: var(--primary);
+  }
+  .metric.metric-hero {
+    background: color-mix(in oklab, var(--primary) 8%, var(--card));
   }
   .metric-note {
     margin-top: 4px;
@@ -458,11 +479,11 @@
     grid-template-columns: minmax(0, 1.2fr) minmax(260px, 0.8fr);
     gap: 28px;
   }
+  /* Sections separate by whitespace and headings, not by rules. */
   .section-block {
     min-width: 0;
-    border-top: 1px solid var(--ledger-line);
-    padding-top: 16px;
-    margin-top: 18px;
+    padding-top: 0;
+    margin-top: 34px;
   }
   .section-first {
     margin-top: 0;
@@ -476,7 +497,7 @@
   }
   .section-head h2 {
     font-family: var(--font-display);
-    font-size: 20px;
+    font-size: 21px;
   }
   .section-head p {
     color: var(--muted-foreground);
@@ -485,13 +506,14 @@
   .data-list {
     display: grid;
   }
+  /* One soft divider style for rows — lighter than the old ledger rule. */
   .data-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 16px;
-    border-bottom: 1px solid var(--ledger-line);
-    padding: 12px 2px;
+    border-bottom: 1px solid color-mix(in oklab, var(--ledger-line) 55%, transparent);
+    padding: 13px 4px;
   }
   .data-row:last-child {
     border-bottom: 0;
@@ -502,7 +524,7 @@
   .data-row-main strong {
     display: block;
     overflow-wrap: anywhere;
-    font-size: 13px;
+    font-size: 14px;
   }
   .data-row-main span {
     display: block;
@@ -516,8 +538,10 @@
     text-align: right;
   }
   .empty-note {
-    border: 1px dashed var(--ledger-line);
-    padding: 20px;
+    border: 1px dashed color-mix(in oklab, var(--ledger-line) 70%, transparent);
+    border-radius: 10px;
+    background: color-mix(in oklab, var(--muted) 45%, transparent);
+    padding: 24px 20px;
     color: var(--muted-foreground);
     font-size: 12px;
     line-height: 1.6;
@@ -540,24 +564,29 @@
     gap: 8px;
     align-items: center;
   }
+  /* Semantic tints: colour now carries meaning at a glance. */
   .status-chip {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    border: 1px solid var(--ledger-line);
+    border: 0;
     border-radius: 999px;
-    padding: 5px 9px;
+    padding: 5px 10px;
+    background: color-mix(in oklab, var(--ledger-line) 30%, transparent);
     color: var(--muted-foreground);
     font-size: 12px;
-    font-weight: 750;
+    font-weight: 650;
   }
   .status-chip.online {
+    background: color-mix(in oklab, var(--positive) 14%, transparent);
     color: var(--positive);
   }
   .status-chip.warn {
+    background: color-mix(in oklab, var(--warning) 14%, transparent);
     color: var(--warning);
   }
   .status-chip.danger {
+    background: color-mix(in oklab, var(--destructive) 14%, transparent);
     color: var(--destructive);
   }
   .banner-line {

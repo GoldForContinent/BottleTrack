@@ -436,6 +436,10 @@ export const recordRestock = createServerFn({ method: "POST" })
         quantity: z.number().positive().max(100000),
         note: z.string().max(120).default(""),
         operationId: z.string().uuid(),
+        // Was this stock bought with cash out of the drawer? Feeds the
+        // shift's expected-cash equation (sql-migrations/009).
+        paidFromDrawer: z.boolean().default(false),
+        paidCost: z.number().int().min(0).max(100_000_000).default(0),
       })
       .parse(input),
   )
@@ -443,6 +447,32 @@ export const recordRestock = createServerFn({ method: "POST" })
     const { data: result, error } = await context.supabase.rpc("record_restock", {
       p_drink: data.drinkId,
       p_qty: data.quantity,
+      p_note: data.note,
+      p_oid: data.operationId,
+      p_paid_from_drawer: data.paidFromDrawer,
+      p_paid_cost: data.paidCost,
+    });
+    if (error) throw new Error(error.message);
+    return result;
+  });
+
+// Owner cash taken out of the drawer (owner-only on the server). Lands in
+// whatever shift window is open by time — same class as returns and debt
+// payments — so the close equation subtracts it wherever it happened.
+export const recordOwnerCashTake = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z
+      .object({
+        amount: z.number().int().positive().max(100_000_000),
+        note: z.string().max(120).default(""),
+        operationId: z.string().uuid(),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const { data: result, error } = await context.supabase.rpc("record_owner_cash_take", {
+      p_amount: data.amount,
       p_note: data.note,
       p_oid: data.operationId,
     });
@@ -562,6 +592,8 @@ export const shiftExpected = createServerFn({ method: "POST" })
       expected_mpesa: number;
       expected_deni: number;
       expected_owner: number;
+      till_restocks: number;
+      owner_cash: number;
     };
   });
 

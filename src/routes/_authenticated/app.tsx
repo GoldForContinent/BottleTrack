@@ -1329,7 +1329,10 @@ function CounterView({
                     <SelectItem value="cash">Cash</SelectItem>
                     <SelectItem value="mpesa">M-Pesa</SelectItem>
                     <SelectItem value="deni">Customer debt</SelectItem>
-                    {data.role === "owner" && <SelectItem value="owner">Owner take</SelectItem>}
+                    {/* Ungated on purpose: the bartender must be able to
+                        record the owner taking stock (for themselves or a
+                        guest) — otherwise a stock count reads it as theft. */}
+                    <SelectItem value="owner">Owner take</SelectItem>
                   </SelectContent>
                 </Select>
               </Field>
@@ -3160,7 +3163,7 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
                     disabled={reportRows.length === 0}
                     onClick={() =>
                       void navigator.clipboard.writeText(
-                        `Kaunta report ${dateFrom} to ${dateTo}\nCash ${formatKes(reportTotals.cash)} · M-Pesa ${formatKes(reportTotals.mpesa)} · Debt ${formatKes(reportTotals.deni)}`,
+                        `Kaunta report ${dateFrom} to ${dateTo}\nCash ${formatKes(reportTotals.cash)} · M-Pesa ${formatKes(reportTotals.mpesa)} · Debt ${formatKes(reportTotals.deni)} · Owner takes ${formatKes(reportOwnerTakes)}`,
                       )
                     }
                   >
@@ -3178,6 +3181,11 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
                     note="Selected range"
                   />
                   <Metric label="Debt" value={formatKes(reportTotals.deni)} note="Selected range" />
+                  <Metric
+                    label="Owner takes"
+                    value={formatKes(reportOwnerTakes)}
+                    note="Selected range"
+                  />
                   <Metric
                     label="Sales"
                     value={String(reportRows.filter((sale) => sale.price > 0).length)}

@@ -448,6 +448,9 @@ function AppPage() {
   const currentShift = data.shifts.find(
     (shift) => shift.user_id === data.user.id && shift.close_at === null,
   );
+  // Most recent closed shift on this bar — the drawer handover the next
+  // operator inherits, shown before they start their own shift.
+  const previousHandover = data.shifts.find((shift) => shift.close_at !== null);
   const dayStart = new Date();
   dayStart.setHours(0, 0, 0, 0);
   const salesToday = data.recentSales.filter(
@@ -753,6 +756,25 @@ function AppPage() {
               </Button>
             </div>
           </div>
+          {!currentShift && previousHandover && (
+            <div className="banner-line mt-3">
+              <History size={15} />
+              <span>
+                <strong>Last handover</strong> — {previousHandover.user_name || "Team member"},{" "}
+                {new Date(previousHandover.close_at ?? 0).toLocaleString("en-KE")}:{" "}
+                {formatKes(previousHandover.close_cash ?? 0)} cash ·{" "}
+                {formatKes(previousHandover.close_mpesa ?? 0)} M-Pesa ·{" "}
+                {formatKes(previousHandover.close_deni ?? 0)} debt
+                {closeNum(previousHandover, "open_float") !== null && (
+                  <> · float {formatKes(closeNum(previousHandover, "open_float") ?? 0)}</>
+                )}
+                {typeof closeCounts(previousHandover)["variance_note"] === "string" &&
+                  closeCounts(previousHandover)["variance_note"] !== "" && (
+                    <> — “{closeCounts(previousHandover)["variance_note"] as string}”</>
+                  )}
+              </span>
+            </div>
+          )}
           {closeShiftOpen && currentShift && (
             <form className="form-grid section-block" onSubmit={submitShiftClose}>
               <p className="supporting-copy wide">
@@ -1033,6 +1055,21 @@ function SetupAccount({
       </section>
     </main>
   );
+}
+
+// Saved handover numbers live in a shift's close_counts jsonb (written by
+// record_shift on close: float, expected, variance, explanation note).
+// Shifts closed before those migrations predate the keys and return null.
+function closeCounts(shift: Dashboard["shifts"][number]): Record<string, unknown> {
+  const counts = shift.close_counts;
+  return counts && typeof counts === "object" && !Array.isArray(counts)
+    ? (counts as Record<string, unknown>)
+    : {};
+}
+
+function closeNum(shift: Dashboard["shifts"][number], key: string): number | null {
+  const value = closeCounts(shift)[key];
+  return typeof value === "number" ? value : null;
 }
 
 function Metric({
@@ -2900,6 +2937,23 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
         (shift.close_at === null || sale.t <= shift.close_at) &&
         !sale.drink.startsWith("_"),
     );
+    // The handover record saved when this shift closed (counted totals,
+    // float, expected, variance, explanation) — null while still open.
+    const handover =
+      shift.close_at === null
+        ? null
+        : {
+            cash: shift.close_cash ?? 0,
+            mpesa: shift.close_mpesa ?? 0,
+            debt: shift.close_deni ?? 0,
+            float: closeNum(shift, "open_float"),
+            expectedCash: closeNum(shift, "expected_cash"),
+            varianceCash: closeNum(shift, "variance_cash"),
+            note:
+              typeof closeCounts(shift)["variance_note"] === "string"
+                ? (closeCounts(shift)["variance_note"] as string)
+                : "",
+          };
     return {
       shift,
       sales: shiftSales.filter((sale) => sale.price > 0 && sale.pay !== "owner").length,
@@ -2908,6 +2962,7 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
       debt: shiftSales
         .filter((sale) => sale.price > 0 && sale.pay === "deni")
         .reduce((sum, sale) => sum + sale.price, 0),
+      handover,
     };
   });
 
@@ -2999,7 +3054,7 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
                 <EmptyNote>Staff shifts will appear here after the first shift opens.</EmptyNote>
               ) : (
                 <div className="data-list">
-                  {shiftSummaries.map(({ shift, sales, returns, ownerTakes, debt }) => (
+                  {shiftSummaries.map(({ shift, sales, returns, ownerTakes, debt, handover }) => (
                     <div className="data-row" key={shift.id}>
                       <div className="data-row-main">
                         <strong>{shift.user_name || "Team member"}</strong>
@@ -3011,6 +3066,26 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
                           {sales} sales · {returns} returns · {ownerTakes} owner takes ·{" "}
                           {formatKes(debt)} debt
                         </span>
+                        {handover && (
+                          <span>
+                            Handover: {formatKes(handover.cash)} cash · {formatKes(handover.mpesa)}{" "}
+                            M-Pesa · {formatKes(handover.debt)} debt
+                            {handover.float !== null && <> · float {formatKes(handover.float)}</>}
+                            {handover.expectedCash !== null && (
+                              <>
+                                {" "}
+                                · expect {formatKes(handover.expectedCash)}
+                                {handover.varianceCash !== null && handover.varianceCash !== 0 && (
+                                  <span className="status-chip warn ml-2">
+                                    {formatKes(Math.abs(handover.varianceCash))}{" "}
+                                    {handover.varianceCash > 0 ? "over" : "short"}
+                                  </span>
+                                )}
+                              </>
+                            )}
+                            {handover.note && <> — “{handover.note}”</>}
+                          </span>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -3280,7 +3355,7 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
                 </EmptyNote>
               ) : (
                 <div className="data-list">
-                  {shiftSummaries.map(({ shift, sales, returns, ownerTakes, debt }) => (
+                  {shiftSummaries.map(({ shift, sales, returns, ownerTakes, debt, handover }) => (
                     <div className="data-row" key={shift.id}>
                       <div className="data-row-main">
                         <strong>{shift.user_name || "Team member"}</strong>
@@ -3292,6 +3367,26 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
                           {sales} sales · {returns} returns · {ownerTakes} owner takes ·{" "}
                           {formatKes(debt)} debt
                         </span>
+                        {handover && (
+                          <span>
+                            Handover: {formatKes(handover.cash)} cash · {formatKes(handover.mpesa)}{" "}
+                            M-Pesa · {formatKes(handover.debt)} debt
+                            {handover.float !== null && <> · float {formatKes(handover.float)}</>}
+                            {handover.expectedCash !== null && (
+                              <>
+                                {" "}
+                                · expect {formatKes(handover.expectedCash)}
+                                {handover.varianceCash !== null && handover.varianceCash !== 0 && (
+                                  <span className="status-chip warn ml-2">
+                                    {formatKes(Math.abs(handover.varianceCash))}{" "}
+                                    {handover.varianceCash > 0 ? "over" : "short"}
+                                  </span>
+                                )}
+                              </>
+                            )}
+                            {handover.note && <> — “{handover.note}”</>}
+                          </span>
+                        )}
                       </div>
                     </div>
                   ))}

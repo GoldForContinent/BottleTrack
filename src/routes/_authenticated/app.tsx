@@ -212,6 +212,13 @@ function AppPage() {
     deni: number;
   } | null>(null);
   const [varianceNote, setVarianceNote] = useState("");
+  // Live gap between the counted figures and the system's expectation —
+  // the explanation field only appears when this is true.
+  const closeDiffers =
+    closeExpected !== null &&
+    ((Number(closeCash) || 0) !== closeExpected.cash ||
+      (Number(closeMpesa) || 0) !== closeExpected.mpesa ||
+      (Number(closeDebt) || 0) !== closeExpected.deni);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [lightMode, setLightMode] = useState(false);
@@ -470,12 +477,7 @@ function AppPage() {
     const countedCash = Number(closeCash) || 0;
     const countedMpesa = Number(closeMpesa) || 0;
     const countedDebt = Number(closeDebt) || 0;
-    const differs =
-      closeExpected !== null &&
-      (countedCash !== closeExpected.cash ||
-        countedMpesa !== closeExpected.mpesa ||
-        countedDebt !== closeExpected.deni);
-    if (differs && !varianceNote.trim()) {
+    if (closeDiffers && !varianceNote.trim()) {
       setNotice("Counted totals differ from the system — add a short explanation.");
       return;
     }
@@ -767,14 +769,17 @@ function AppPage() {
                 />
                 {closeExpectedHint(closeExpected?.deni ?? null, Number(closeDebt) || 0)}
               </Field>
-              <Field label="Difference from system (required when totals don't match)">
-                <Input
-                  value={varianceNote}
-                  maxLength={300}
-                  placeholder="Change given, till purchase, missing…"
-                  onChange={(event) => setVarianceNote(event.target.value)}
-                />
-              </Field>
+              {(closeExpected === null || closeDiffers) && (
+                <Field label="Why the difference? (required when totals don't match)">
+                  <Input
+                    value={varianceNote}
+                    maxLength={300}
+                    placeholder="Change given, till purchase, missing…"
+                    required={closeDiffers}
+                    onChange={(event) => setVarianceNote(event.target.value)}
+                  />
+                </Field>
+              )}
               <div className="wide button-row">
                 <Button type="submit" disabled={busy}>
                   Save handover

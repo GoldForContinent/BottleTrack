@@ -630,7 +630,9 @@ export const recordWaste = createServerFn({ method: "POST" })
       .object({
         drinkId: z.string().min(1),
         quantity: z.number().positive().max(100000),
-        note: z.string().max(120).default(""),
+        // A reason is mandatory: waste is the one stock-out staff control,
+        // and "waste" must never be a silent write-off.
+        note: z.string().trim().min(1, "Add a reason for the stock loss").max(120),
         operationId: z.string().uuid(),
       })
       .parse(input),

@@ -27,6 +27,8 @@ import {
   CloudOff,
   Copy,
   CreditCard,
+  Eye,
+  EyeOff,
   FileText,
   History,
   LayoutDashboard,
@@ -2509,6 +2511,8 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
   const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
   //6-digit code the owner assigns; powers the phone + passcode staff door.
   const [staffPasscode, setStaffPasscode] = useState("");
+  // Roster row whose passcode the owner has toggled visible.
+  const [revealedStaffId, setRevealedStaffId] = useState<string | null>(null);
   // Prefer the saved subscription; otherwise fall back to the plan chosen on
   // the landing-page signup form (stored in account metadata).
   const initialPlan: "small" | "club" =
@@ -2951,8 +2955,29 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
                           {staff.phone || "No phone"}
                           {staff.auth_user_id ? " · Account linked" : " · Waiting to join"}
                         </span>
+                        {revealedStaffId === staff.id && (
+                          <span>
+                            Passcode: <strong>{staff.passcode_plain ?? "not set"}</strong>
+                          </span>
+                        )}
                       </div>
                       <div className="button-row">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={
+                            revealedStaffId === staff.id
+                              ? `Hide passcode for ${staff.full_name}`
+                              : `Show passcode for ${staff.full_name}`
+                          }
+                          onClick={() =>
+                            setRevealedStaffId((current) =>
+                              current === staff.id ? null : staff.id,
+                            )
+                          }
+                        >
+                          {revealedStaffId === staff.id ? <EyeOff size={14} /> : <Eye size={14} />}
+                        </Button>
                         <Button
                           variant="ghost"
                           size="icon"

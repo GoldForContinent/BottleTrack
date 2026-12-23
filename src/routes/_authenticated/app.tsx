@@ -310,6 +310,10 @@ function AppPage() {
 
   async function chargeRound() {
     if (round.length === 0) return;
+    if (!data.shifts.some((shift) => shift.user_id === data.user.id && shift.close_at === null)) {
+      setNotice("Start a shift first — use the Start shift button at the top.");
+      return;
+    }
     if (payment === "deni" && !customer.trim()) {
       setNotice("Enter the customer name before charging to debt.");
       return;
@@ -703,9 +707,9 @@ function AppPage() {
             </strong>
           </div>
           <strong className="checkout-dock-total">{formatKes(roundTotal)}</strong>
-          <Button onClick={chargeRound} disabled={busy}>
+          <Button onClick={chargeRound} disabled={busy || !currentShift}>
             <ArrowRight size={16} />
-            {busy ? "Recording…" : "Charge round"}
+            {busy ? "Recording…" : currentShift ? "Charge round" : "Start a shift first"}
           </Button>
         </div>
       )}
@@ -1368,6 +1372,11 @@ function StockView({
   const barrelFn = useServerFn(manageBarrels);
   const wasteFn = useServerFn(recordWaste);
   const stocktakeFn = useServerFn(saveStocktake);
+  // The caller's own open shift gates receiving stock — the server
+  // (record_restock) enforces this; the UI mirrors it here.
+  const currentShift = data.shifts.find(
+    (shift) => shift.user_id === data.user.id && shift.close_at === null,
+  );
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<Drink | null>(null);
   const [selectedId, setSelectedId] = useState(data.drinks[0]?.id ?? "");
@@ -1554,6 +1563,8 @@ function StockView({
               <Button
                 size="sm"
                 variant="outline"
+                disabled={!currentShift}
+                title={currentShift ? undefined : "Start a shift first"}
                 onClick={() => {
                   const opening = adjustPanel === null;
                   setShowForm(false);

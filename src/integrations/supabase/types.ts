@@ -875,6 +875,15 @@ export type Database = {
         Args: { p_counts: Json; p_note?: string; p_set_shelf?: boolean }
         Returns: Json
       }
+      shift_expected_totals: {
+        Args: { p_shift_id: string }
+        Returns: {
+          expected_cash: number
+          expected_deni: number
+          expected_mpesa: number
+          expected_owner: number
+        }
+      }
       shift_lock: { Args: { p_shift_id: string }; Returns: Json }
       shift_unlock: { Args: { p_shift_id: string }; Returns: Json }
       start_new_business_day: { Args: never; Returns: Json }

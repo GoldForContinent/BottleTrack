@@ -80,6 +80,7 @@ import {
   saveStaff,
   saveStocktake,
   setShift,
+  shiftExpected,
   startNewDay,
   updateAccountProfile,
 } from "@/lib/kaunta.functions";
@@ -187,6 +188,7 @@ function AppPage() {
   const claimStaffFn = useServerFn(claimStaffAccount);
   const recordSaleFn = useServerFn(recordSale);
   const setShiftFn = useServerFn(setShift);
+  const shiftExpectedFn = useServerFn(shiftExpected);
   const [activeTab, setActiveTab] = useState<Tab>(search.tab ?? "overview");
   const [online, setOnline] = useState(true);
   const [pendingSales, setPendingSales] = useState<PendingSale[]>([]);
@@ -195,9 +197,18 @@ function AppPage() {
   const [payment, setPayment] = useState<PaymentType>("cash");
   const [customer, setCustomer] = useState("");
   const [closeShiftOpen, setCloseShiftOpen] = useState(false);
-  const [closeCash, setCloseCash] = useState("0");
-  const [closeMpesa, setCloseMpesa] = useState("0");
-  const [closeDebt, setCloseDebt] = useState("0");
+  // Counted-till fields start blank (a hard-coded "0" could not be erased
+  // on some keyboards) and are pre-filled from shift_expected_totals when
+  // the close form opens.
+  const [closeCash, setCloseCash] = useState("");
+  const [closeMpesa, setCloseMpesa] = useState("");
+  const [closeDebt, setCloseDebt] = useState("");
+  const [closeExpected, setCloseExpected] = useState<{
+    cash: number;
+    mpesa: number;
+    deni: number;
+  } | null>(null);
+  const [varianceNote, setVarianceNote] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [lightMode, setLightMode] = useState(false);
@@ -433,21 +444,56 @@ function AppPage() {
   const roundTotal = round.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
   const navTo = (tab: Tab) => setActiveTab(tab);
 
+  // Expected-vs-counted hint under each close-shift field. Null expected
+  // = the lookup failed, so the form stays a pure manual entry.
+  function closeExpectedHint(expected: number | null, counted: number) {
+    if (expected === null) return null;
+    const delta = counted - expected;
+    return (
+      <p className="metric-note">
+        System expects {formatKes(expected)}
+        {delta !== 0 && (
+          <span className="status-chip warn ml-2">
+            {formatKes(Math.abs(delta))} {delta > 0 ? "over" : "short"}
+          </span>
+        )}
+      </p>
+    );
+  }
+
   async function submitShiftClose(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!currentShift) return;
+    const countedCash = Number(closeCash) || 0;
+    const countedMpesa = Number(closeMpesa) || 0;
+    const countedDebt = Number(closeDebt) || 0;
+    const differs =
+      closeExpected !== null &&
+      (countedCash !== closeExpected.cash ||
+        countedMpesa !== closeExpected.mpesa ||
+        countedDebt !== closeExpected.deni);
+    if (differs && !varianceNote.trim()) {
+      setNotice("Counted totals differ from the system — add a short explanation.");
+      return;
+    }
     setBusy(true);
     try {
       await setShiftFn({
         data: {
           action: "close",
           id: currentShift.id,
-          cash: Number(closeCash) || 0,
-          mpesa: Number(closeMpesa) || 0,
-          debt: Number(closeDebt) || 0,
+          cash: countedCash,
+          mpesa: countedMpesa,
+          debt: countedDebt,
+          counts: varianceNote.trim() ? { variance_note: varianceNote.trim() } : {},
         },
       });
       setCloseShiftOpen(false);
+      setCloseExpected(null);
+      setVarianceNote("");
+      setCloseCash("");
+      setCloseMpesa("");
+      setCloseDebt("");
       await refresh();
       setNotice("Shift closed with the counted till totals.");
     } catch (error) {
@@ -607,7 +653,34 @@ function AppPage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => setCloseShiftOpen((open) => !open)}
+                  onClick={() => {
+                    const opening = !closeShiftOpen;
+                    setCloseShiftOpen(opening);
+                    if (opening && currentShift) {
+                      // Pre-fill the counted fields with what the system
+                      // expects — the operator corrects to the physical count.
+                      const shiftId = currentShift.id;
+                      void shiftExpectedFn({ data: { shiftId } })
+                        .then((expected) => {
+                          setCloseExpected({
+                            cash: expected.expected_cash,
+                            mpesa: expected.expected_mpesa,
+                            deni: expected.expected_deni,
+                          });
+                          setCloseCash(String(expected.expected_cash));
+                          setCloseMpesa(String(expected.expected_mpesa));
+                          setCloseDebt(String(expected.expected_deni));
+                          setVarianceNote("");
+                        })
+                        .catch(() => {
+                          // Lookup failed — manual entry still works.
+                          setCloseExpected(null);
+                          setCloseCash("");
+                          setCloseMpesa("");
+                          setCloseDebt("");
+                        });
+                    }
+                  }}
                 >
                   <Minus size={14} />
                   End shift
@@ -631,29 +704,50 @@ function AppPage() {
           </div>
           {closeShiftOpen && currentShift && (
             <form className="form-grid section-block" onSubmit={submitShiftClose}>
-              <p className="supporting-copy wide">Enter the till totals counted at handover.</p>
+              <p className="supporting-copy wide">
+                {closeExpected
+                  ? "Pre-filled from the system's sales — correct each figure to what you physically count."
+                  : "Enter the till totals counted at handover."}
+              </p>
               <Field label="Cash · KES">
                 <Input
                   type="number"
                   min="0"
+                  inputMode="numeric"
                   value={closeCash}
+                  onFocus={(event) => event.currentTarget.select()}
                   onChange={(event) => setCloseCash(event.target.value)}
                 />
+                {closeExpectedHint(closeExpected?.cash ?? null, Number(closeCash) || 0)}
               </Field>
               <Field label="M-Pesa · KES">
                 <Input
                   type="number"
                   min="0"
+                  inputMode="numeric"
                   value={closeMpesa}
+                  onFocus={(event) => event.currentTarget.select()}
                   onChange={(event) => setCloseMpesa(event.target.value)}
                 />
+                {closeExpectedHint(closeExpected?.mpesa ?? null, Number(closeMpesa) || 0)}
               </Field>
               <Field label="Debt · KES">
                 <Input
                   type="number"
                   min="0"
+                  inputMode="numeric"
                   value={closeDebt}
+                  onFocus={(event) => event.currentTarget.select()}
                   onChange={(event) => setCloseDebt(event.target.value)}
+                />
+                {closeExpectedHint(closeExpected?.deni ?? null, Number(closeDebt) || 0)}
+              </Field>
+              <Field label="Difference from system (required when totals don't match)">
+                <Input
+                  value={varianceNote}
+                  maxLength={300}
+                  placeholder="Change given, till purchase, missing…"
+                  onChange={(event) => setVarianceNote(event.target.value)}
                 />
               </Field>
               <div className="wide button-row">

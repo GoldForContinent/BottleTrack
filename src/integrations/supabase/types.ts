@@ -522,6 +522,7 @@ export type Database = {
           close_mpesa: number | null
           id: string
           open_at: number
+          open_float: number
           user_id: string
           user_name: string
         }
@@ -534,6 +535,7 @@ export type Database = {
           close_mpesa?: number | null
           id?: string
           open_at: number
+          open_float?: number
           user_id?: string
           user_name?: string
         }

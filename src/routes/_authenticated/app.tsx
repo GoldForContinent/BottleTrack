@@ -197,6 +197,9 @@ function AppPage() {
   const [payment, setPayment] = useState<PaymentType>("cash");
   const [customer, setCustomer] = useState("");
   const [closeShiftOpen, setCloseShiftOpen] = useState(false);
+  // Optional change money placed in the drawer when the shift opens —
+  // recorded once at open so it cannot be edited later at close.
+  const [openFloat, setOpenFloat] = useState("");
   // Counted-till fields start blank (a hard-coded "0" could not be erased
   // on some keyboards) and are pre-filled from shift_expected_totals when
   // the close form opens.
@@ -506,9 +509,18 @@ function AppPage() {
   async function openShift() {
     setBusy(true);
     try {
-      await setShiftFn({ data: { action: "open" } });
+      const floatAmount = Math.max(0, Number(openFloat) || 0);
+      await setShiftFn({
+        data: {
+          action: "open",
+          counts: floatAmount > 0 ? { open_float: floatAmount } : {},
+        },
+      });
+      setOpenFloat("");
       await refresh();
-      setNotice("Shift opened.");
+      setNotice(
+        floatAmount > 0 ? `Shift opened with a KES ${floatAmount} float.` : "Shift opened.",
+      );
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Could not open the shift.");
     } finally {
@@ -686,10 +698,23 @@ function AppPage() {
                   End shift
                 </Button>
               ) : (
-                <Button variant="outline" size="sm" onClick={openShift} disabled={busy}>
-                  <Plus size={14} />
-                  Start shift
-                </Button>
+                <>
+                  <Input
+                    type="number"
+                    min="0"
+                    inputMode="numeric"
+                    className="w-24"
+                    placeholder="Float KES"
+                    aria-label="Opening float in KES"
+                    value={openFloat}
+                    onFocus={(event) => event.currentTarget.select()}
+                    onChange={(event) => setOpenFloat(event.target.value)}
+                  />
+                  <Button variant="outline" size="sm" onClick={openShift} disabled={busy}>
+                    <Plus size={14} />
+                    Start shift
+                  </Button>
+                </>
               )}
               <Button
                 variant="outline"

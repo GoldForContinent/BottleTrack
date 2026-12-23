@@ -522,6 +522,7 @@ export type Database = {
           close_mpesa: number | null
           id: string
           open_at: number
+          open_float: number
           user_id: string
           user_name: string
         }
@@ -534,6 +535,7 @@ export type Database = {
           close_mpesa?: number | null
           id?: string
           open_at: number
+          open_float?: number
           user_id?: string
           user_name?: string
         }
@@ -874,6 +876,15 @@ export type Database = {
       save_stocktake: {
         Args: { p_counts: Json; p_note?: string; p_set_shelf?: boolean }
         Returns: Json
+      }
+      shift_expected_totals: {
+        Args: { p_shift_id: string }
+        Returns: {
+          expected_cash: number
+          expected_deni: number
+          expected_mpesa: number
+          expected_owner: number
+        }
       }
       shift_lock: { Args: { p_shift_id: string }; Returns: Json }
       shift_unlock: { Args: { p_shift_id: string }; Returns: Json }

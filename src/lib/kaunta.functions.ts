@@ -547,6 +547,24 @@ export const saveReturn = createServerFn({ method: "POST" })
     return result;
   });
 
+// Expected till totals for one shift — powers the pre-filled close-shift
+// form (the human still counts; this is only the starting point).
+export const shiftExpected = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) => z.object({ shiftId: z.string().min(1) }).parse(input))
+  .handler(async ({ data, context }) => {
+    const { data: result, error } = await context.supabase.rpc("shift_expected_totals", {
+      p_shift_id: data.shiftId,
+    });
+    if (error) throw new Error(error.message);
+    return result as {
+      expected_cash: number;
+      expected_mpesa: number;
+      expected_deni: number;
+      expected_owner: number;
+    };
+  });
+
 export const setShift = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) =>
@@ -554,7 +572,10 @@ export const setShift = createServerFn({ method: "POST" })
       .object({
         action: z.enum(["open", "close"]),
         id: z.string().optional(),
-        counts: z.record(z.string(), z.number().min(0)).default({}),
+        // Handover extras: numbers (legacy) plus free-text notes such as
+        // variance_note, which record_shift requires when counted totals
+        // differ from the system's expectation.
+        counts: z.record(z.string(), z.union([z.number().min(0), z.string().max(300)])).default({}),
         cash: z.number().int().min(0).default(0),
         mpesa: z.number().int().min(0).default(0),
         debt: z.number().int().min(0).default(0),

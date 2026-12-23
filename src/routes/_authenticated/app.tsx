@@ -949,7 +949,10 @@ function OverviewView({
             </Button>
           </div>
           {latest.length === 0 ? (
-            <EmptyNote>No sales have been recorded today.</EmptyNote>
+            <EmptyNote>
+              No sales yet today — open a shift at the top, then take your first order on the
+              Counter.
+            </EmptyNote>
           ) : (
             <div className="data-list">
               {latest.map((sale) => (
@@ -960,38 +963,13 @@ function OverviewView({
         </div>
       </section>
       <section>
+        {/* Actionable first: what needs restocking beats vanity metrics
+            in the owner's morning glance path. */}
         <div className="section-block section-first">
           <div className="section-head">
             <div>
-              <h2>Top sellers</h2>
-              <p>Today by ledger value</p>
-            </div>
-          </div>
-          {topProducts.length === 0 ? (
-            <EmptyNote>Top products will appear after the first sale.</EmptyNote>
-          ) : (
-            <div className="data-list">
-              {topProducts.map(([id, amount], index) => (
-                <div className="data-row" key={id}>
-                  <div className="data-row-main">
-                    <strong>
-                      {index + 1}. {data.drinks.find((drink) => drink.id === id)?.name ?? "Product"}
-                    </strong>
-                    <span>Recorded today</span>
-                  </div>
-                  <div className="data-row-side">
-                    <strong>{formatKes(amount)}</strong>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-        <div className="section-block">
-          <div className="section-head">
-            <div>
               <h2>Stock watch</h2>
-              <p>Products running low</p>
+              <p>Below two units — restock before service</p>
             </div>
             <Button variant="ghost" size="sm" onClick={() => onNavigate("stock")}>
               Open stock
@@ -1015,7 +993,34 @@ function OverviewView({
               </div>
             ))}
           {data.drinks.filter((drink) => stockUnits(drink) <= 2).length === 0 && (
-            <EmptyNote>Nothing is below two units.</EmptyNote>
+            <EmptyNote>All healthy — nothing needs restocking.</EmptyNote>
+          )}
+        </div>
+        <div className="section-block">
+          <div className="section-head">
+            <div>
+              <h2>Top sellers</h2>
+              <p>What's selling today</p>
+            </div>
+          </div>
+          {topProducts.length === 0 ? (
+            <EmptyNote>Your top sellers will appear after the first sales.</EmptyNote>
+          ) : (
+            <div className="data-list">
+              {topProducts.map(([id, amount], index) => (
+                <div className="data-row" key={id}>
+                  <div className="data-row-main">
+                    <strong>
+                      {index + 1}. {data.drinks.find((drink) => drink.id === id)?.name ?? "Product"}
+                    </strong>
+                    <span>Recorded today</span>
+                  </div>
+                  <div className="data-row-side">
+                    <strong>{formatKes(amount)}</strong>
+                  </div>
+                </div>
+              ))}
+            </div>
           )}
         </div>
       </section>
@@ -2294,7 +2299,9 @@ function DebtsView({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
           <strong>{formatKes(data.debts.reduce((sum, debt) => sum + debt.amount, 0))}</strong>
         </div>
         {data.debts.filter((debt) => debt.amount > 0).length === 0 ? (
-          <EmptyNote>No customer debts are outstanding.</EmptyNote>
+          <EmptyNote>
+            Nobody owes you right now — sales charged to Customer debt will appear here.
+          </EmptyNote>
         ) : (
           <div className="data-list">
             {data.debts
@@ -2449,7 +2456,9 @@ function HistoryView({ data, onRefresh }: { data: Dashboard; onRefresh: () => Pr
       )}
       <div className="data-list">
         {rows.filter((sale) => !sale.drink.startsWith("_")).length === 0 ? (
-          <EmptyNote>No sales in this period.</EmptyNote>
+          <EmptyNote>
+            No sales in this date range — widen the dates, or take a sale on the Counter.
+          </EmptyNote>
         ) : (
           rows
             .filter((sale) => !sale.drink.startsWith("_"))
@@ -2811,7 +2820,9 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
                 <Activity size={18} />
               </div>
               {data.changes.length === 0 ? (
-                <EmptyNote>No activity has been recorded yet.</EmptyNote>
+                <EmptyNote>
+                  Nothing logged yet — sales, restocks, staff changes, and shifts will show up here.
+                </EmptyNote>
               ) : (
                 <div className="data-list">
                   {data.changes.slice(0, 8).map((change) => (
@@ -2925,7 +2936,9 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
                 <ClipboardCheck size={18} />
               </div>
               {data.stocktakes.length === 0 ? (
-                <EmptyNote>No shelf counts have been saved yet.</EmptyNote>
+                <EmptyNote>
+                  No shelf counts yet — save a count from Stock to check for shrinkage.
+                </EmptyNote>
               ) : (
                 <div className="data-list">
                   {data.stocktakes.slice(0, 8).map((take) => (
@@ -3114,7 +3127,9 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
                 <History size={18} />
               </div>
               {shiftSummaries.length === 0 ? (
-                <EmptyNote>No shifts have been recorded yet.</EmptyNote>
+                <EmptyNote>
+                  No shifts yet — open one from the top of the screen to start tracking the till.
+                </EmptyNote>
               ) : (
                 <div className="data-list">
                   {shiftSummaries.map(({ shift, sales, returns, ownerTakes, debt }) => (

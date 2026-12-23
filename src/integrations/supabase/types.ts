@@ -597,6 +597,38 @@ export type Database = {
           },
         ]
       }
+      staff_passcodes: {
+        Row: {
+          attempts: number
+          locked_until: number | null
+          passcode_hash: string
+          staff_id: string
+          updated_at: number
+        }
+        Insert: {
+          attempts?: number
+          locked_until?: number | null
+          passcode_hash: string
+          staff_id: string
+          updated_at?: number
+        }
+        Update: {
+          attempts?: number
+          locked_until?: number | null
+          passcode_hash?: string
+          staff_id?: string
+          updated_at?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "staff_passcodes_staff_id_fkey"
+            columns: ["staff_id"]
+            isOneToOne: true
+            referencedRelation: "staff_roster"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       stocktakes: {
         Row: {
           bar_id: string

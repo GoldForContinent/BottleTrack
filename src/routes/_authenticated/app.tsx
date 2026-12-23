@@ -2507,6 +2507,8 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
   const [staffName, setStaffName] = useState("");
   const [staffPhone, setStaffPhone] = useState("");
   const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
+  //6-digit code the owner assigns; powers the phone + passcode staff door.
+  const [staffPasscode, setStaffPasscode] = useState("");
   // Prefer the saved subscription; otherwise fall back to the plan chosen on
   // the landing-page signup form (stored in account metadata).
   const initialPlan: "small" | "club" =
@@ -2555,12 +2557,18 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
           ...(editingStaffId ? { id: editingStaffId } : {}),
           name: staffName,
           phone: normalizeKenyanPhone(staffPhone),
+          ...(staffPasscode ? { passcode: staffPasscode } : {}),
         },
       });
       setStaffName("");
       setStaffPhone("");
+      setStaffPasscode("");
       setEditingStaffId(null);
-      setMessage(editingStaffId ? "Employee details saved." : "Employee added to the roster.");
+      setMessage(
+        editingStaffId
+          ? "Employee details saved."
+          : "Employee added — they can log in with their phone and passcode.",
+      );
       await onRefresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not save employee details.");
@@ -2953,6 +2961,7 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
                             setEditingStaffId(staff.id);
                             setStaffName(staff.full_name);
                             setStaffPhone(staff.phone);
+                            setStaffPasscode("");
                           }}
                         >
                           <Pencil size={14} />
@@ -2999,6 +3008,24 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
                       placeholder="07xx xxx xxx"
                     />
                   </Field>
+                  <Field
+                    label={
+                      editingStaffId
+                        ? "New passcode (leave blank to keep)"
+                        : "Passcode for staff login"
+                    }
+                  >
+                    <Input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={6}
+                      pattern="\d{6}"
+                      value={staffPasscode}
+                      onChange={(event) => setStaffPasscode(event.target.value)}
+                      required={!editingStaffId}
+                      placeholder="6 digits"
+                    />
+                  </Field>
                   <div className="button-row">
                     <Button variant="outline" type="submit" disabled={busy}>
                       {editingStaffId ? (
@@ -3018,6 +3045,7 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
                           setEditingStaffId(null);
                           setStaffName("");
                           setStaffPhone("");
+                          setStaffPasscode("");
                         }}
                       >
                         Cancel edit

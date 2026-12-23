@@ -20,7 +20,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { useServerFn } from "@tanstack/react-start";
 import { PLAN_PRICES_CENTS, formatKes } from "@/lib/kaunta.rules";
+import { staffLogin } from "@/lib/kaunta.functions";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -50,7 +52,10 @@ type InstallPromptEvent = Event & {
 
 function HomePage() {
   const navigate = useNavigate();
-  const [mode, setMode] = useState<"signup" | "login">("signup");
+  const staffLoginFn = useServerFn(staffLogin);
+  const [mode, setMode] = useState<"signup" | "login" | "staff">("signup");
+  const [staffPhone, setStaffPhone] = useState("");
+  const [staffPasscode, setStaffPasscode] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -92,6 +97,20 @@ function HomePage() {
     setBusy(true);
     setMessage("");
     try {
+      if (mode === "staff") {
+        // Phone + passcode → server verifies (rate-limited) → the passcode
+        // doubles as the account password for a standard session exchange.
+        const { email: staffEmail } = await staffLoginFn({
+          data: { phone: staffPhone, passcode: staffPasscode },
+        });
+        const { error } = await supabase.auth.signInWithPassword({
+          email: staffEmail,
+          password: staffPasscode,
+        });
+        if (error) throw error;
+        await navigate({ to: "/app" });
+        return;
+      }
       if (mode === "signup") {
         const { data, error } = await supabase.auth.signUp({
           email: email.trim(),
@@ -230,12 +249,18 @@ function HomePage() {
 
         <section className="form-panel" aria-labelledby="account-title">
           <h2 id="account-title">
-            {mode === "signup" ? "Start your bar account" : "Welcome back"}
+            {mode === "staff"
+              ? "Staff login"
+              : mode === "signup"
+                ? "Start your bar account"
+                : "Welcome back"}
           </h2>
           <p>
-            {mode === "signup"
-              ? "Create your owner login. You can set up the bar after verifying your email."
-              : "Sign in to your bar ledger."}
+            {mode === "staff"
+              ? "Enter your phone number and the passcode your owner gave you."
+              : mode === "signup"
+                ? "Create your owner login. You can set up the bar after verifying your email."
+                : "Sign in to your bar ledger."}
           </p>
           <div className="form-fields">
             <div className="form-switch" aria-label="Account action">
@@ -259,6 +284,16 @@ function HomePage() {
               >
                 Log in
               </button>
+              <button
+                type="button"
+                aria-pressed={mode === "staff"}
+                onClick={() => {
+                  setMode("staff");
+                  setMessage("");
+                }}
+              >
+                Staff login
+              </button>
             </div>
             <form className="form-fields" onSubmit={submit}>
               {mode === "signup" && (
@@ -274,29 +309,64 @@ function HomePage() {
                   />
                 </div>
               )}
-              <div className="form-field">
-                <label htmlFor="email">Email</label>
-                <Input
-                  id="email"
-                  type="email"
-                  autoComplete="email"
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  required
-                />
-              </div>
-              <div className="form-field">
-                <label htmlFor="password">Password</label>
-                <Input
-                  id="password"
-                  type="password"
-                  autoComplete={mode === "signup" ? "new-password" : "current-password"}
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                  required
-                  minLength={6}
-                />
-              </div>
+              {mode !== "staff" && (
+                <>
+                  <div className="form-field">
+                    <label htmlFor="email">Email</label>
+                    <Input
+                      id="email"
+                      type="email"
+                      autoComplete="email"
+                      value={email}
+                      onChange={(event) => setEmail(event.target.value)}
+                      required
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label htmlFor="password">Password</label>
+                    <Input
+                      id="password"
+                      type="password"
+                      autoComplete={mode === "signup" ? "new-password" : "current-password"}
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                      required
+                      minLength={6}
+                    />
+                  </div>
+                </>
+              )}
+              {mode === "staff" && (
+                <>
+                  <div className="form-field">
+                    <label htmlFor="staff-phone">Phone</label>
+                    <Input
+                      id="staff-phone"
+                      type="tel"
+                      autoComplete="tel"
+                      value={staffPhone}
+                      onChange={(event) => setStaffPhone(event.target.value)}
+                      required
+                      placeholder="07xx xxx xxx"
+                    />
+                  </div>
+                  <div className="form-field">
+                    <label htmlFor="staff-passcode">Passcode</label>
+                    <Input
+                      id="staff-passcode"
+                      type="password"
+                      inputMode="numeric"
+                      autoComplete="current-password"
+                      maxLength={6}
+                      pattern="\d{6}"
+                      value={staffPasscode}
+                      onChange={(event) => setStaffPasscode(event.target.value)}
+                      required
+                      placeholder="6 digits"
+                    />
+                  </div>
+                </>
+              )}
               {mode === "signup" && (
                 <>
                   <div className="form-field">
@@ -340,7 +410,13 @@ function HomePage() {
                 </div>
               )}
               <Button className="w-full" size="lg" disabled={busy} type="submit">
-                {busy ? "Please wait…" : mode === "signup" ? "Create account" : "Log in"}
+                {busy
+                  ? "Please wait…"
+                  : mode === "staff"
+                    ? "Staff login"
+                    : mode === "signup"
+                      ? "Create account"
+                      : "Log in"}
                 <ArrowRight size={16} />
               </Button>
             </form>

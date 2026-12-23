@@ -1,7 +1,9 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import type { Database, Tables } from "@/integrations/supabase/types";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { normalizeKenyanPhone } from "@/lib/kaunta.rules";
 import { z } from "zod";
 
 type Db = SupabaseClient<Database>;
@@ -630,7 +632,9 @@ export const recordWaste = createServerFn({ method: "POST" })
       .object({
         drinkId: z.string().min(1),
         quantity: z.number().positive().max(100000),
-        note: z.string().max(120).default(""),
+        // A reason is mandatory: waste is the one stock-out staff control,
+        // and "waste" must never be a silent write-off.
+        note: z.string().trim().min(1, "Add a reason for the stock loss").max(120),
         operationId: z.string().uuid(),
       })
       .parse(input),
@@ -667,6 +671,159 @@ export const manageBarrels = createServerFn({ method: "POST" })
     return result;
   });
 
+// ---------------------------------------------------------------------------
+// Staff passcodes — the phone + passcode staff login door.
+// Hashing uses WebCrypto PBKDF2 so this module stays bundle-safe (no
+// node:crypto), and all passcode material lives in staff_passcodes, a
+// service-role-only table (see sql-migrations/004).
+// ---------------------------------------------------------------------------
+
+const PASSCODE_ITERATIONS = 100_000;
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function hexToBytes(hex: string): Uint8Array<ArrayBuffer> {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++)
+    bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  return bytes;
+}
+
+async function derivePasscodeBits(
+  passcode: string,
+  salt: Uint8Array<ArrayBuffer>,
+): Promise<Uint8Array> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(passcode),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations: PASSCODE_ITERATIONS },
+    key,
+    256,
+  );
+  return new Uint8Array(bits);
+}
+
+async function hashPasscode(passcode: string): Promise<string> {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  return `${bytesToHex(salt)}:${bytesToHex(await derivePasscodeBits(passcode, salt))}`;
+}
+
+async function verifyPasscode(passcode: string, stored: string): Promise<boolean> {
+  const [saltHex, hashHex] = stored.split(":");
+  if (!saltHex || !hashHex) return false;
+  const expected = hexToBytes(hashHex);
+  const actual = await derivePasscodeBits(passcode, hexToBytes(saltHex));
+  if (actual.length !== expected.length) return false;
+  // Constant-time comparison.
+  let diff = 0;
+  for (let i = 0; i < expected.length; i++) diff |= (actual[i] ?? 0) ^ (expected[i] ?? 0);
+  return diff === 0;
+}
+
+// Public server fn: the landing page has no session yet. Rate limiting is
+// per staff row (5 tries → 15-minute lock) and runs before any credential
+// is revealed.
+export const staffLogin = createServerFn({ method: "POST" })
+  .inputValidator((input) => {
+    const parsed = z
+      .object({
+        phone: z.string().min(7).max(24),
+        passcode: z.string().regex(/^\d{6}$/, "Passcode must be exactly 6 digits"),
+      })
+      .safeParse(input);
+    if (!parsed.success) {
+      throw new Error(parsed.error.issues[0]?.message ?? "Check the phone number and passcode.");
+    }
+    return parsed.data;
+  })
+  .handler(async ({ data }) => {
+    const phone = normalizeKenyanPhone(data.phone);
+    const { data: matches, error } = await supabaseAdmin
+      .from("staff_roster")
+      .select("id, auth_user_id")
+      .like("phone", `%${phone}`);
+    if (error) throw new Error("Staff login is temporarily unavailable. Try again shortly.");
+    if (!matches || matches.length === 0) {
+      throw new Error("No staff account matches that phone number.");
+    }
+    const { data: passcodeRows, error: pcError } = await supabaseAdmin
+      .from("staff_passcodes")
+      .select("staff_id, passcode_hash, attempts, locked_until")
+      .in(
+        "staff_id",
+        matches.map((row) => row.id),
+      );
+    if (pcError) throw new Error("Staff login is temporarily unavailable. Try again shortly.");
+    if (!passcodeRows || passcodeRows.length === 0) {
+      throw new Error("Your passcode isn't set up yet. Ask the bar owner to set it.");
+    }
+    if (passcodeRows.length > 1) {
+      throw new Error(
+        "This phone number matches more than one staff account. Ask the owner for help.",
+      );
+    }
+    const passcodeRow = passcodeRows[0];
+    if (!passcodeRow) throw new Error("No staff account matches that phone number.");
+    const account = matches.find((row) => row.id === passcodeRow.staff_id);
+    if (!account) throw new Error("No staff account matches that phone number.");
+
+    const now = Date.now();
+    if (passcodeRow.locked_until && now < passcodeRow.locked_until) {
+      const minutes = Math.ceil((passcodeRow.locked_until - now) / 60_000);
+      throw new Error(
+        `Too many attempts. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`,
+      );
+    }
+    if (passcodeRow.locked_until) {
+      // Lock expired — start a fresh attempt window.
+      await supabaseAdmin
+        .from("staff_passcodes")
+        .update({ attempts: 0, locked_until: null })
+        .eq("staff_id", passcodeRow.staff_id);
+      passcodeRow.attempts = 0;
+    }
+
+    if (!(await verifyPasscode(data.passcode, passcodeRow.passcode_hash))) {
+      const attempts = passcodeRow.attempts + 1;
+      if (attempts >= 5) {
+        await supabaseAdmin
+          .from("staff_passcodes")
+          .update({ attempts: 0, locked_until: now + 15 * 60_000 })
+          .eq("staff_id", passcodeRow.staff_id);
+        throw new Error("Too many attempts. Try again in 15 minutes.");
+      }
+      await supabaseAdmin
+        .from("staff_passcodes")
+        .update({ attempts })
+        .eq("staff_id", passcodeRow.staff_id);
+      const left = 5 - attempts;
+      throw new Error(`Incorrect passcode. ${left} attempt${left === 1 ? "" : "s"} left.`);
+    }
+
+    await supabaseAdmin
+      .from("staff_passcodes")
+      .update({ attempts: 0, locked_until: null })
+      .eq("staff_id", passcodeRow.staff_id);
+
+    if (!account.auth_user_id) {
+      throw new Error("Your login isn't activated yet. Ask the bar owner to reset your passcode.");
+    }
+    const { data: userData, error: userError } = await supabaseAdmin.auth.admin.getUserById(
+      account.auth_user_id,
+    );
+    if (userError || !userData?.user?.email) {
+      throw new Error("Your login can't be reached. Ask the bar owner to reset your passcode.");
+    }
+    return { email: userData.user.email };
+  });
+
 export const saveStaff = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) =>
@@ -676,20 +833,40 @@ export const saveStaff = createServerFn({ method: "POST" })
         name: z.string().trim().min(1).max(60),
         phone: z.string().min(7).max(24),
         remove: z.boolean().default(false),
+        //6-digit owner-assigned code; required when creating (enforced in
+        // the handler), optional on edit — blank keeps the current one.
+        passcode: z
+          .string()
+          .regex(/^\d{6}$/, "Passcode must be exactly 6 digits")
+          .optional(),
       })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
     const { barId } = await requireBarOwner(context.supabase, context.userId);
     if (data.remove && data.id) {
-      const { error } = await context.supabase
+      const { data: removed, error } = await context.supabase
         .from("staff_roster")
         .delete()
         .eq("id", data.id)
-        .eq("bar_id", barId);
+        .eq("bar_id", barId)
+        .select("auth_user_id")
+        .single();
       if (error) throw new Error(error.message);
+      // Removing a staff member must revoke their door: role + bar link go
+      // with the roster row (the passcode row cascades). The auth account
+      // itself is kept so nothing irreversible happens by accident.
+      if (removed?.auth_user_id) {
+        await supabaseAdmin.from("user_roles").delete().eq("user_id", removed.auth_user_id);
+        await supabaseAdmin
+          .from("profiles")
+          .update({ bar_id: null })
+          .eq("id", removed.auth_user_id);
+      }
       return { ok: true };
     }
+
+    let row: Tables<"staff_roster">;
     if (data.id) {
       const { data: updated, error } = await context.supabase
         .from("staff_roster")
@@ -699,15 +876,80 @@ export const saveStaff = createServerFn({ method: "POST" })
         .select("*")
         .single();
       if (error) throw new Error(error.message);
-      return updated;
+      row = updated;
+    } else {
+      if (!data.passcode) {
+        throw new Error("Set a 6-digit passcode for the new staff member.");
+      }
+      const { data: created, error } = await context.supabase
+        .from("staff_roster")
+        .insert({ bar_id: barId, full_name: data.name, phone: data.phone })
+        .select("*")
+        .single();
+      if (error) throw new Error(error.message);
+      row = created;
     }
-    const { data: created, error } = await context.supabase
-      .from("staff_roster")
-      .insert({ bar_id: barId, full_name: data.name, phone: data.phone })
-      .select("*")
-      .single();
-    if (error) throw new Error(error.message);
-    return created;
+
+    if (data.passcode) {
+      const storedHash = await hashPasscode(data.passcode);
+      let authUserId = row.auth_user_id;
+      if (authUserId) {
+        // Existing account: the passcode becomes the account password, so
+        // the client can exchange phone + passcode for a real session.
+        const { error } = await supabaseAdmin.auth.admin.updateUserById(authUserId, {
+          password: data.passcode,
+        });
+        if (error) {
+          throw new Error(`Passcode saved, but the login credential failed: ${error.message}`);
+        }
+      } else {
+        // New account: provision a hidden login identity for the staff door.
+        const { data: createdUser, error } = await supabaseAdmin.auth.admin.createUser({
+          email: `staff-${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}@kaunta.app`,
+          password: data.passcode,
+          email_confirm: true,
+        });
+        if (error || !createdUser.user) {
+          throw new Error(error?.message ?? "Could not create the staff login.");
+        }
+        authUserId = createdUser.user.id;
+        const { error: linkError } = await supabaseAdmin
+          .from("staff_roster")
+          .update({ auth_user_id: authUserId })
+          .eq("id", row.id);
+        if (linkError) throw new Error(linkError.message);
+        row.auth_user_id = authUserId;
+        const { data: existingRole } = await supabaseAdmin
+          .from("user_roles")
+          .select("user_id")
+          .eq("user_id", authUserId)
+          .maybeSingle();
+        if (!existingRole) {
+          const { error: roleError } = await supabaseAdmin
+            .from("user_roles")
+            .insert({ user_id: authUserId, role: "staff" });
+          if (roleError) throw new Error(roleError.message);
+        }
+      }
+      // Mirror name/phone onto the profile, same as claim_staff_account does.
+      const { error: profileError } = await supabaseAdmin
+        .from("profiles")
+        .update({ bar_id: barId, full_name: data.name, phone: data.phone })
+        .eq("id", authUserId);
+      if (profileError) throw new Error(profileError.message);
+      const { error: pcError } = await supabaseAdmin.from("staff_passcodes").upsert(
+        {
+          staff_id: row.id,
+          passcode_hash: storedHash,
+          attempts: 0,
+          locked_until: null,
+          updated_at: Date.now(),
+        },
+        { onConflict: "staff_id" },
+      );
+      if (pcError) throw new Error(pcError.message);
+    }
+    return row;
   });
 
 export const changePlan = createServerFn({ method: "POST" })

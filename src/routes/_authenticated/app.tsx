@@ -1388,7 +1388,15 @@ function StockView({
     );
   }
   const [note, setNote] = useState("");
-  const [message, setMessage] = useState("");
+  const [wasteNote, setWasteNote] = useState("");
+  const [message, setMessageState] = useState<{ text: string; kind: "success" | "error" }>({
+    text: "",
+    kind: "success",
+  });
+  // Existing setMessage("…") calls render as success; pass "error" for warnings.
+  function setMessage(text: string, kind: "success" | "error" = "success") {
+    setMessageState({ text, kind });
+  }
   const [busy, setBusy] = useState(false);
   const selected = data.drinks.find((drink) => drink.id === selectedId) ?? data.drinks[0];
 
@@ -1444,11 +1452,12 @@ function StockView({
         data: {
           drinkId: selected.id,
           quantity: Number(wasteQuantity),
-          note: "",
+          note: wasteNote,
           operationId: crypto.randomUUID(),
         },
       });
       setWasteQuantity("");
+      setWasteNote("");
       setMessage("Stock loss recorded.");
       await onRefresh();
     } catch (error) {
@@ -1465,9 +1474,25 @@ function StockView({
       const counted = Object.fromEntries(
         data.drinks.map((drink) => [drink.id, Number(counts[drink.id] ?? stockUnits(drink))]),
       );
-      await stocktakeFn({ data: { counts: counted, note } });
-      setMessage("Shelf count saved.");
+      const result = (await stocktakeFn({ data: { counts: counted, note } })) as {
+        variance_ok?: boolean;
+        expected_min?: number;
+        expected_max?: number;
+        ledger?: number;
+      } | null;
       setNote("");
+      if (result && result.variance_ok === false) {
+        setMessage(
+          `Shelf count saved, but it does NOT reconcile — expected sales ${formatKes(
+            Number(result.expected_min ?? 0),
+          )} to ${formatKes(Number(result.expected_max ?? 0))} since the last count, actual ${formatKes(
+            Number(result.ledger ?? 0),
+          )}. Review these numbers before trusting the ledger.`,
+          "error",
+        );
+      } else {
+        setMessage("Shelf count saved — sales reconcile with the count.");
+      }
       await onRefresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not save the shelf count.");
@@ -1622,6 +1647,17 @@ function StockView({
                   />
                 )}
               </Field>
+              {adjustPanel === "waste" && (
+                <Field label="Reason (required)">
+                  <Input
+                    required
+                    maxLength={120}
+                    placeholder="Spill, breakage, expiry…"
+                    value={wasteNote}
+                    onChange={(event) => setWasteNote(event.target.value)}
+                  />
+                </Field>
+              )}
               <Button type="submit" variant="outline" disabled={busy}>
                 {adjustPanel === "receive" ? (
                   <>
@@ -1638,9 +1674,12 @@ function StockView({
             </form>
           )}
         </div>
-        {message && (
-          <p className="inline-message success mb-3" role="status">
-            {message}
+        {message.text && (
+          <p
+            className={`inline-message${message.kind === "success" ? " success" : ""} mb-3`}
+            role="status"
+          >
+            {message.text}
           </p>
         )}
         {data.drinks.length === 0 ? (
@@ -1811,6 +1850,7 @@ function StockView({
                   </span>
                 </div>
                 <span className="metric-note">{take.note || "Saved"}</span>
+                <VarianceChip totals={take.totals} />
               </div>
             ))}
           </CollapsibleContent>
@@ -1849,6 +1889,26 @@ function readCups(drink: Drink | null): CupOption[] {
     return [{ label, ml, price }];
   });
   return values.length ? values : [{ label: "Glass", ml: 300, price: 0 }];
+}
+
+// Every save_stocktake row stores a variance verdict in `totals` — whether
+// the counted stock reconciles with the sales ledger since the last count.
+function readVariance(totals: unknown): boolean | null {
+  if (totals && typeof totals === "object" && !Array.isArray(totals)) {
+    const value = (totals as Record<string, unknown>)["variance_ok"];
+    if (typeof value === "boolean") return value;
+  }
+  return null;
+}
+
+function VarianceChip({ totals }: { totals: unknown }) {
+  const variance = readVariance(totals);
+  if (variance === null) return null;
+  return variance ? (
+    <span className="status-chip">✓ reconciled</span>
+  ) : (
+    <span className="status-chip warn">⚠ does not reconcile</span>
+  );
 }
 
 function ProductForm({
@@ -2447,6 +2507,8 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
   const [staffName, setStaffName] = useState("");
   const [staffPhone, setStaffPhone] = useState("");
   const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
+  //6-digit code the owner assigns; powers the phone + passcode staff door.
+  const [staffPasscode, setStaffPasscode] = useState("");
   // Prefer the saved subscription; otherwise fall back to the plan chosen on
   // the landing-page signup form (stored in account metadata).
   const initialPlan: "small" | "club" =
@@ -2495,12 +2557,18 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
           ...(editingStaffId ? { id: editingStaffId } : {}),
           name: staffName,
           phone: normalizeKenyanPhone(staffPhone),
+          ...(staffPasscode ? { passcode: staffPasscode } : {}),
         },
       });
       setStaffName("");
       setStaffPhone("");
+      setStaffPasscode("");
       setEditingStaffId(null);
-      setMessage(editingStaffId ? "Employee details saved." : "Employee added to the roster.");
+      setMessage(
+        editingStaffId
+          ? "Employee details saved."
+          : "Employee added — they can log in with their phone and passcode.",
+      );
       await onRefresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not save employee details.");
@@ -2838,6 +2906,7 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
                         <span>{new Date(take.t).toLocaleString("en-KE")}</span>
                       </div>
                       <span className="metric-note">{take.note || "Count saved"}</span>
+                      <VarianceChip totals={take.totals} />
                     </div>
                   ))}
                 </div>
@@ -2892,6 +2961,7 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
                             setEditingStaffId(staff.id);
                             setStaffName(staff.full_name);
                             setStaffPhone(staff.phone);
+                            setStaffPasscode("");
                           }}
                         >
                           <Pencil size={14} />
@@ -2938,6 +3008,24 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
                       placeholder="07xx xxx xxx"
                     />
                   </Field>
+                  <Field
+                    label={
+                      editingStaffId
+                        ? "New passcode (leave blank to keep)"
+                        : "Passcode for staff login"
+                    }
+                  >
+                    <Input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={6}
+                      pattern="\d{6}"
+                      value={staffPasscode}
+                      onChange={(event) => setStaffPasscode(event.target.value)}
+                      required={!editingStaffId}
+                      placeholder="6 digits"
+                    />
+                  </Field>
                   <div className="button-row">
                     <Button variant="outline" type="submit" disabled={busy}>
                       {editingStaffId ? (
@@ -2957,6 +3045,7 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
                           setEditingStaffId(null);
                           setStaffName("");
                           setStaffPhone("");
+                          setStaffPasscode("");
                         }}
                       >
                         Cancel edit

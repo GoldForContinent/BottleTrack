@@ -566,6 +566,7 @@ export type Database = {
           created_at: number
           full_name: string
           id: string
+          passcode_plain: string | null
           phone: string
           source_user_id: string | null
         }
@@ -575,6 +576,7 @@ export type Database = {
           created_at?: number
           full_name: string
           id?: string
+          passcode_plain?: string | null
           phone?: string
           source_user_id?: string | null
         }
@@ -584,6 +586,7 @@ export type Database = {
           created_at?: number
           full_name?: string
           id?: string
+          passcode_plain?: string | null
           phone?: string
           source_user_id?: string | null
         }

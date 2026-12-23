@@ -764,64 +764,98 @@ export const staffLogin = createServerFn({ method: "POST" })
     if (!passcodeRows || passcodeRows.length === 0) {
       throw new Error("Your passcode isn't set up yet. Ask the bar owner to set it.");
     }
-    if (passcodeRows.length > 1) {
-      throw new Error(
-        "This phone number matches more than one staff account. Ask the owner for help.",
-      );
+
+    // Multi-tenant: one phone can be rostered in several bars. Candidates
+    // pair each roster row with its passcode row, and the passcode itself
+    // decides which tenant's door opens — an employee can only ever land
+    // on the bar whose code they hold.
+    const candidates = matches.flatMap((account) => {
+      const pc = passcodeRows.find((row) => row.staff_id === account.id);
+      return pc ? [{ account, pc }] : [];
+    });
+    if (candidates.length === 0) {
+      throw new Error("Your passcode isn't set up yet. Ask the bar owner to set it.");
     }
-    const passcodeRow = passcodeRows[0];
-    if (!passcodeRow) throw new Error("No staff account matches that phone number.");
-    const account = matches.find((row) => row.id === passcodeRow.staff_id);
-    if (!account) throw new Error("No staff account matches that phone number.");
 
     const now = Date.now();
-    if (passcodeRow.locked_until && now < passcodeRow.locked_until) {
-      const minutes = Math.ceil((passcodeRow.locked_until - now) / 60_000);
+    // Expired locks: give each tenant's row a fresh attempt window.
+    for (const candidate of candidates) {
+      if (candidate.pc.locked_until && candidate.pc.locked_until <= now) {
+        await supabaseAdmin
+          .from("staff_passcodes")
+          .update({ attempts: 0, locked_until: null })
+          .eq("staff_id", candidate.pc.staff_id);
+        candidate.pc.attempts = 0;
+        candidate.pc.locked_until = null;
+      }
+    }
+
+    // Verify against every candidate: prefer an unlocked match, remember a
+    // locked match so the message reports the lock instead of a miss.
+    let unlockedMatch: (typeof candidates)[number] | undefined;
+    let lockedMatch: (typeof candidates)[number] | undefined;
+    for (const candidate of candidates) {
+      if (!(await verifyPasscode(data.passcode, candidate.pc.passcode_hash))) continue;
+      if (candidate.pc.locked_until && now < candidate.pc.locked_until) {
+        lockedMatch ??= candidate;
+      } else {
+        unlockedMatch = candidate;
+        break;
+      }
+    }
+
+    if (unlockedMatch) {
+      await supabaseAdmin
+        .from("staff_passcodes")
+        .update({ attempts: 0, locked_until: null })
+        .eq("staff_id", unlockedMatch.pc.staff_id);
+      const account = unlockedMatch.account;
+      if (!account.auth_user_id) {
+        throw new Error(
+          "Your login isn't activated yet. Ask the bar owner to reset your passcode.",
+        );
+      }
+      const { data: userData, error: userError } = await supabaseAdmin.auth.admin.getUserById(
+        account.auth_user_id,
+      );
+      if (userError || !userData?.user?.email) {
+        throw new Error("Your login can't be reached. Ask the bar owner to reset your passcode.");
+      }
+      return { email: userData.user.email };
+    }
+
+    if (lockedMatch) {
+      const minutes = Math.ceil(((lockedMatch.pc.locked_until ?? 0) - now) / 60_000);
       throw new Error(
         `Too many attempts. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`,
       );
     }
-    if (passcodeRow.locked_until) {
-      // Lock expired — start a fresh attempt window.
-      await supabaseAdmin
-        .from("staff_passcodes")
-        .update({ attempts: 0, locked_until: null })
-        .eq("staff_id", passcodeRow.staff_id);
-      passcodeRow.attempts = 0;
-    }
 
-    if (!(await verifyPasscode(data.passcode, passcodeRow.passcode_hash))) {
-      const attempts = passcodeRow.attempts + 1;
+    // Wrong code: each matching tenant row keeps its own 5-try window.
+    let shortestLeft = 5;
+    for (const candidate of candidates) {
+      if (candidate.pc.locked_until && now < candidate.pc.locked_until) continue;
+      const attempts = candidate.pc.attempts + 1;
       if (attempts >= 5) {
         await supabaseAdmin
           .from("staff_passcodes")
           .update({ attempts: 0, locked_until: now + 15 * 60_000 })
-          .eq("staff_id", passcodeRow.staff_id);
-        throw new Error("Too many attempts. Try again in 15 minutes.");
+          .eq("staff_id", candidate.pc.staff_id);
+        shortestLeft = 0;
+      } else {
+        await supabaseAdmin
+          .from("staff_passcodes")
+          .update({ attempts })
+          .eq("staff_id", candidate.pc.staff_id);
+        shortestLeft = Math.min(shortestLeft, 5 - attempts);
       }
-      await supabaseAdmin
-        .from("staff_passcodes")
-        .update({ attempts })
-        .eq("staff_id", passcodeRow.staff_id);
-      const left = 5 - attempts;
-      throw new Error(`Incorrect passcode. ${left} attempt${left === 1 ? "" : "s"} left.`);
     }
-
-    await supabaseAdmin
-      .from("staff_passcodes")
-      .update({ attempts: 0, locked_until: null })
-      .eq("staff_id", passcodeRow.staff_id);
-
-    if (!account.auth_user_id) {
-      throw new Error("Your login isn't activated yet. Ask the bar owner to reset your passcode.");
+    if (shortestLeft <= 0) {
+      throw new Error("Too many attempts. Try again in 15 minutes.");
     }
-    const { data: userData, error: userError } = await supabaseAdmin.auth.admin.getUserById(
-      account.auth_user_id,
+    throw new Error(
+      `Incorrect passcode. ${shortestLeft} attempt${shortestLeft === 1 ? "" : "s"} left.`,
     );
-    if (userError || !userData?.user?.email) {
-      throw new Error("Your login can't be reached. Ask the bar owner to reset your passcode.");
-    }
-    return { email: userData.user.email };
   });
 
 export const saveStaff = createServerFn({ method: "POST" })
@@ -870,7 +904,12 @@ export const saveStaff = createServerFn({ method: "POST" })
     if (data.id) {
       const { data: updated, error } = await context.supabase
         .from("staff_roster")
-        .update({ full_name: data.name, phone: data.phone })
+        .update({
+          full_name: data.name,
+          phone: data.phone,
+          // Blank passcode keeps the current code (and its visible copy).
+          ...(data.passcode ? { passcode_plain: data.passcode } : {}),
+        })
         .eq("id", data.id)
         .eq("bar_id", barId)
         .select("*")
@@ -883,7 +922,12 @@ export const saveStaff = createServerFn({ method: "POST" })
       }
       const { data: created, error } = await context.supabase
         .from("staff_roster")
-        .insert({ bar_id: barId, full_name: data.name, phone: data.phone })
+        .insert({
+          bar_id: barId,
+          full_name: data.name,
+          phone: data.phone,
+          passcode_plain: data.passcode,
+        })
         .select("*")
         .single();
       if (error) throw new Error(error.message);

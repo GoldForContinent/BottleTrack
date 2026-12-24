@@ -721,6 +721,10 @@
   }
   .counter-toolbar {
     display: grid;
+    /* minmax(0,1fr): the toolbar row's min-content (all tabs + Drawer
+       button) must be allowed to shrink below the container width, or the
+       page scrolls sideways on phones. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
   }
   .counter-search {
@@ -735,6 +739,9 @@
     display: flex;
     align-items: center;
     gap: 10px;
+    /* Grid item: automatic minimum must be 0 so the row shrinks and the
+       tabs scroll inside it instead of pushing the Drawer off-screen. */
+    min-width: 0;
   }
   .counter-tabs-row .counter-tabs {
     flex: 1;

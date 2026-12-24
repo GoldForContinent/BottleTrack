@@ -842,6 +842,14 @@ function AppPage() {
                       ? "Pre-filled from the system's sales — correct each figure to what you physically count."
                       : "Enter the till totals counted at handover."}
                   </p>
+                  {/* The lookup failing used to degrade silently — the
+                      form just looked empty. Say it out loud instead. */}
+                  {expectedSettled && closeExpected === null && (
+                    <p className="supporting-copy wide">
+                      <span className="status-chip warn">Expected totals unavailable</span> The
+                      system couldn't pre-fill this time — count each total yourself.
+                    </p>
+                  )}
                   <Field label="Cash · KES">
                     <Input
                       type="number"

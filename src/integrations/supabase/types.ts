@@ -419,6 +419,8 @@ export type Database = {
           bar_id: string
           drink: string
           id: string
+          paid_cost: number
+          paid_from_drawer: boolean
           qty: number
           t: number
         }
@@ -426,6 +428,8 @@ export type Database = {
           bar_id: string
           drink: string
           id?: string
+          paid_cost?: number
+          paid_from_drawer?: boolean
           qty: number
           t: number
         }
@@ -433,6 +437,8 @@ export type Database = {
           bar_id?: string
           drink?: string
           id?: string
+          paid_cost?: number
+          paid_from_drawer?: boolean
           qty?: number
           t?: number
         }
@@ -819,11 +825,17 @@ export type Database = {
         Args: { p_action: string; p_drink_id: string; p_quantity?: number }
         Returns: Json
       }
+      record_owner_cash_take: {
+        Args: { p_amount: number; p_note?: string; p_oid?: string }
+        Returns: Json
+      }
       record_restock: {
         Args: {
           p_drink: string
           p_note?: string
           p_oid?: string
+          p_paid_cost?: number
+          p_paid_from_drawer?: boolean
           p_qty: number
           p_supplier?: string
           p_unit_cost?: number
@@ -884,6 +896,8 @@ export type Database = {
           expected_deni: number
           expected_mpesa: number
           expected_owner: number
+          owner_cash: number
+          till_restocks: number
         }
       }
       shift_lock: { Args: { p_shift_id: string }; Returns: Json }

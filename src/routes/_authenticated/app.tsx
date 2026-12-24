@@ -68,6 +68,7 @@ import {
   getPaymentInfo,
   getSalesReport,
   manageBarrels,
+  recordOwnerCashTake,
   recordRestock,
   recordSale,
   recordWaste,
@@ -210,6 +211,8 @@ function AppPage() {
     cash: number;
     mpesa: number;
     deni: number;
+    till: number;
+    owner: number;
   } | null>(null);
   const [varianceNote, setVarianceNote] = useState("");
   // Live gap between the counted figures and the system's expectation.
@@ -228,6 +231,18 @@ function AppPage() {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [lightMode, setLightMode] = useState(false);
+  // Carry-over made physical: suggest the last shift's counted cash as this
+  // shift's opening float. The operator still confirms (or corrects) it once
+  // before Start shift — nothing is recorded without that confirmation.
+  const floatSuggestedRef = useRef(false);
+  useEffect(() => {
+    if (floatSuggestedRef.current || openFloat !== "") return;
+    const carried = data.shifts.find((shift) => shift.close_at !== null)?.close_cash;
+    if (carried !== null && carried !== undefined) {
+      floatSuggestedRef.current = true;
+      setOpenFloat(String(carried));
+    }
+  }, [data.shifts, openFloat]);
 
   const storageKey = `kaunta:outbox:${data.user.id}:${data.bar?.id ?? "setup"}`;
 
@@ -703,6 +718,8 @@ function AppPage() {
                             cash: expected.expected_cash,
                             mpesa: expected.expected_mpesa,
                             deni: expected.expected_deni,
+                            till: expected.till_restocks,
+                            owner: expected.owner_cash,
                           });
                           setCloseCash(String(expected.expected_cash));
                           setCloseMpesa(String(expected.expected_mpesa));
@@ -792,6 +809,13 @@ function AppPage() {
                   onChange={(event) => setCloseCash(event.target.value)}
                 />
                 {closeExpectedHint(closeExpected?.cash ?? null, Number(closeCash) || 0)}
+                {(closeExpected?.till ?? 0) > 0 || (closeExpected?.owner ?? 0) > 0 ? (
+                  <p className="metric-note">
+                    Deducts {formatKes(closeExpected?.till ?? 0)} till restocks
+                    {(closeExpected?.owner ?? 0) > 0 &&
+                      ` · ${formatKes(closeExpected?.owner ?? 0)} owner cash`}
+                  </p>
+                ) : null}
               </Field>
               <Field label="M-Pesa · KES">
                 <Input
@@ -848,6 +872,7 @@ function AppPage() {
           {activeTab === "counter" && (
             <CounterView
               data={data}
+              role={role}
               round={round}
               setRound={setRound}
               roundId={roundId}
@@ -858,6 +883,7 @@ function AppPage() {
               setCustomer={setCustomer}
               onCharge={chargeRound}
               busy={busy}
+              onRefresh={refresh}
             />
           )}
           {activeTab === "stock" && <StockView data={data} role={role} onRefresh={refresh} />}
@@ -1215,6 +1241,7 @@ function OverviewView({
 
 function CounterView({
   data,
+  role,
   round,
   setRound,
   roundId,
@@ -1225,8 +1252,10 @@ function CounterView({
   setCustomer,
   onCharge,
   busy,
+  onRefresh,
 }: {
   data: Dashboard;
+  role: "owner" | "staff";
   round: RoundLine[];
   setRound: Dispatch<SetStateAction<RoundLine[]>>;
   roundId: string;
@@ -1237,11 +1266,22 @@ function CounterView({
   setCustomer: (value: string) => void;
   onCharge: () => void;
   busy: boolean;
+  onRefresh: () => Promise<void>;
 }) {
+  const ownerCashTakeFn = useServerFn(recordOwnerCashTake);
   const [drinkId, setDrinkId] = useState(data.drinks[0]?.id ?? "");
   const [portion, setPortion] = useState("full");
   const [quantity, setQuantity] = useState(1);
   const [filter, setFilter] = useState("");
+  // Owner cash take: money out of the drawer, recorded at the counter.
+  const [cashTakeOpen, setCashTakeOpen] = useState(false);
+  const [cashTakeAmount, setCashTakeAmount] = useState("");
+  const [cashTakeNote, setCashTakeNote] = useState("");
+  const [cashTakeBusy, setCashTakeBusy] = useState(false);
+  const [cashTakeMsg, setCashTakeMsg] = useState<{
+    text: string;
+    kind: "success" | "error";
+  } | null>(null);
   const chosen = data.drinks.find((drink) => drink.id === drinkId) ?? data.drinks[0];
   const options = chosen ? portionOptions(chosen) : [];
   const selectedPortion = options.find((option) => option.value === portion) ?? options[0];
@@ -1320,6 +1360,36 @@ function CounterView({
           : item,
       ),
     );
+  }
+
+  async function submitOwnerCashTake(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const amount = Math.round(Number(cashTakeAmount) || 0);
+    if (amount <= 0) {
+      setCashTakeMsg({ text: "Enter an amount greater than zero.", kind: "error" });
+      return;
+    }
+    setCashTakeBusy(true);
+    setCashTakeMsg(null);
+    try {
+      await ownerCashTakeFn({
+        data: { amount, note: cashTakeNote.trim(), operationId: crypto.randomUUID() },
+      });
+      setCashTakeAmount("");
+      setCashTakeNote("");
+      setCashTakeMsg({
+        text: `Recorded ${formatKes(amount)} — the expected drawer total now accounts for it.`,
+        kind: "success",
+      });
+      await onRefresh();
+    } catch (error) {
+      setCashTakeMsg({
+        text: error instanceof Error ? error.message : "Could not record the cash take.",
+        kind: "error",
+      });
+    } finally {
+      setCashTakeBusy(false);
+    }
   }
 
   const total = round.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
@@ -1435,6 +1505,70 @@ function CounterView({
             </div>
             <strong>{formatKes(total)}</strong>
           </div>
+          {role === "owner" && (
+            <div className="mb-3">
+              {!cashTakeOpen ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setCashTakeOpen(true);
+                    setCashTakeMsg(null);
+                  }}
+                >
+                  <CircleDollarSign size={14} />
+                  Owner cash take
+                </Button>
+              ) : (
+                <form className="form-fields" onSubmit={submitOwnerCashTake}>
+                  <Field label="Cash from the drawer · KES">
+                    <Input
+                      type="number"
+                      min="1"
+                      inputMode="numeric"
+                      required
+                      autoFocus
+                      value={cashTakeAmount}
+                      onFocus={(event) => event.currentTarget.select()}
+                      onChange={(event) => setCashTakeAmount(event.target.value)}
+                    />
+                  </Field>
+                  <Field label="Note (optional)">
+                    <Input
+                      maxLength={120}
+                      placeholder="Why the cash left the drawer"
+                      value={cashTakeNote}
+                      onChange={(event) => setCashTakeNote(event.target.value)}
+                    />
+                  </Field>
+                  <div className="button-row">
+                    <Button type="submit" variant="outline" disabled={cashTakeBusy}>
+                      Record take
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() => {
+                        setCashTakeOpen(false);
+                        setCashTakeMsg(null);
+                      }}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                  {cashTakeMsg && (
+                    <p
+                      className={`inline-message${cashTakeMsg.kind === "success" ? " success" : ""}`}
+                      role="status"
+                    >
+                      {cashTakeMsg.text}
+                    </p>
+                  )}
+                </form>
+              )}
+            </div>
+          )}
           {round.length === 0 ? (
             <EmptyNote>Add a drink or item to the round.</EmptyNote>
           ) : (
@@ -1585,6 +1719,10 @@ function StockView({
   // number state used to snap back to a hardcoded 0 while typing.
   const [quantity, setQuantity] = useState("");
   const [wasteQuantity, setWasteQuantity] = useState("");
+  // Receive panel: was this stock paid for with drawer cash? The amount
+  // feeds the shift's expected-cash equation (sql-migrations/009).
+  const [paidFromDrawer, setPaidFromDrawer] = useState(false);
+  const [paidCost, setPaidCost] = useState("");
   const [barrelQty, setBarrelQty] = useState("");
   const [targetBarrels, setTargetBarrels] = useState(String(data.drinks[0]?.barrels ?? 0));
   const [counts, setCounts] = useState<Record<string, string>>({});
@@ -1638,6 +1776,11 @@ function StockView({
   async function submitRestock(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selected) return;
+    const tillPaid = paidFromDrawer ? Math.round(Number(paidCost) || 0) : 0;
+    if (paidFromDrawer && tillPaid <= 0) {
+      setMessage("Enter the cash paid from the drawer.", "error");
+      return;
+    }
     setBusy(true);
     try {
       await restockFn({
@@ -1646,10 +1789,18 @@ function StockView({
           quantity: Number(quantity),
           note: "",
           operationId: crypto.randomUUID(),
+          paidFromDrawer,
+          paidCost: tillPaid,
         },
       });
       setQuantity("");
-      setMessage("Stock received.");
+      setPaidFromDrawer(false);
+      setPaidCost("");
+      setMessage(
+        tillPaid > 0
+          ? `Stock received — drawer reduced by ${formatKes(tillPaid)}.`
+          : "Stock received.",
+      );
       await onRefresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not record stock.");
@@ -1864,6 +2015,37 @@ function StockView({
                   />
                 )}
               </Field>
+              {adjustPanel === "receive" && (
+                <>
+                  <Field label="Paid with">
+                    <Select
+                      value={paidFromDrawer ? "drawer" : "other"}
+                      onValueChange={(value) => setPaidFromDrawer(value === "drawer")}
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="other">Owner pays (not drawer cash)</SelectItem>
+                        <SelectItem value="drawer">Cash from the drawer</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                  {paidFromDrawer && (
+                    <Field label="Cash paid from the drawer · KES">
+                      <Input
+                        type="number"
+                        min="1"
+                        inputMode="numeric"
+                        required
+                        value={paidCost}
+                        onFocus={(event) => event.currentTarget.select()}
+                        onChange={(event) => setPaidCost(event.target.value)}
+                      />
+                    </Field>
+                  )}
+                </>
+              )}
               {adjustPanel === "waste" && (
                 <Field label="Reason (required)">
                   <Input
@@ -2926,9 +3108,6 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
   );
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
-  const todaySales = data.recentSales.filter(
-    (sale) => sale.t >= todayStart.getTime() && !sale.drink.startsWith("_"),
-  );
   const shiftSummaries = data.shifts.slice(0, 8).map((shift) => {
     const shiftSales = data.recentSales.filter(
       (sale) =>
@@ -2949,6 +3128,8 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
             float: closeNum(shift, "open_float"),
             expectedCash: closeNum(shift, "expected_cash"),
             varianceCash: closeNum(shift, "variance_cash"),
+            tillRestocks: closeNum(shift, "till_restocks") ?? 0,
+            ownerCash: closeNum(shift, "owner_cash_takes") ?? 0,
             note:
               typeof closeCounts(shift)["variance_note"] === "string"
                 ? (closeCounts(shift)["variance_note"] as string)
@@ -3006,8 +3187,11 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
             <Metric
               label="Owner takes"
               value={formatKes(
-                todaySales
-                  .filter((sale) => sale.pay === "owner" && sale.price > 0)
+                data.recentSales
+                  .filter(
+                    (sale) =>
+                      sale.t >= todayStart.getTime() && sale.pay === "owner" && sale.price > 0,
+                  )
                   .reduce((sum, sale) => sum + sale.price, 0),
               )}
               note="Today"
@@ -3082,6 +3266,12 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
                                   </span>
                                 )}
                               </>
+                            )}
+                            {handover.tillRestocks > 0 && (
+                              <> · till restocks {formatKes(handover.tillRestocks)}</>
+                            )}
+                            {handover.ownerCash > 0 && (
+                              <> · owner cash {formatKes(handover.ownerCash)}</>
                             )}
                             {handover.note && <> — “{handover.note}”</>}
                           </span>
@@ -3383,6 +3573,12 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
                                   </span>
                                 )}
                               </>
+                            )}
+                            {handover.tillRestocks > 0 && (
+                              <> · till restocks {formatKes(handover.tillRestocks)}</>
+                            )}
+                            {handover.ownerCash > 0 && (
+                              <> · owner cash {formatKes(handover.ownerCash)}</>
                             )}
                             {handover.note && <> — “{handover.note}”</>}
                           </span>
@@ -3793,7 +3989,14 @@ function SaleRow({ sale, drinks }: { sale: Sale; drinks: Drink[] }) {
     <div className="data-row">
       <div className="data-row-main">
         <strong>
-          {drinks.find((drink) => drink.id === sale.drink)?.name ?? sale.drink}
+          {drinks.find((drink) => drink.id === sale.drink)?.name ??
+            (sale.drink === "_owner_cash"
+              ? "Owner cash take"
+              : sale.drink === "_pay"
+                ? "Debt payment"
+                : sale.drink === "_deni"
+                  ? "Debt added"
+                  : sale.drink)}
           {sale.price < 0 ? " · Return" : ""}
         </strong>
         <span>

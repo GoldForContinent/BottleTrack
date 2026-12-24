@@ -3400,19 +3400,6 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
     .filter((sale) => sale.pay === "owner" && sale.price > 0)
     .reduce((sum, sale) => sum + sale.price, 0);
   const reportProfit = summarizeSales(reportRows);
-  // Profit today comes from the day's own rows; the coverage note refuses
-  // to show a confident number while buying prices are missing.
-  const todayProfit = summarizeSales(
-    data.recentSales.filter((sale) => sale.t >= todayStart.getTime()),
-  );
-  const todayProfitValue =
-    todayProfit.revenue === 0 && todayProfit.cost === 0 && todayProfit.uncosted > 0
-      ? "—"
-      : formatKes(todayProfit.profit);
-  const todayProfitNote =
-    todayProfit.uncosted > 0
-      ? `${todayProfit.uncosted} sale${todayProfit.uncosted === 1 ? "" : "s"} missing buying price`
-      : "Revenue after stock cost";
   const reportRestocks = data.restocks.filter(
     (item) => item.t >= reportFrom && item.t <= reportUntil,
   ).length;
@@ -3428,6 +3415,21 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
   );
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
+  // Profit today comes from the day's own rows; the coverage note refuses
+  // to show a confident number while buying prices are missing. Declared
+  // after todayStart — a closure referencing it earlier throws at runtime
+  // (TDZ) even though tsc accepts it.
+  const todayProfit = summarizeSales(
+    data.recentSales.filter((sale) => sale.t >= todayStart.getTime()),
+  );
+  const todayProfitValue =
+    todayProfit.revenue === 0 && todayProfit.cost === 0 && todayProfit.uncosted > 0
+      ? "—"
+      : formatKes(todayProfit.profit);
+  const todayProfitNote =
+    todayProfit.uncosted > 0
+      ? `${todayProfit.uncosted} sale${todayProfit.uncosted === 1 ? "" : "s"} missing buying price`
+      : "Revenue after stock cost";
   const shiftSummaries = data.shifts.slice(0, 8).map((shift) => {
     const shiftSales = data.recentSales.filter(
       (sale) =>

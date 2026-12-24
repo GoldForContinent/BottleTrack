@@ -735,15 +735,15 @@
     flex: 1;
     min-width: 0;
   }
-  .counter-tabs-row {
+  .counter-search-row {
     display: flex;
     align-items: center;
-    gap: 10px;
-    /* Grid item: automatic minimum must be 0 so the row shrinks and the
-       tabs scroll inside it instead of pushing the Drawer off-screen. */
+    gap: 8px;
+    /* Grid item: must shrink to the container, never push the Drawer
+       button off-screen on phones. */
     min-width: 0;
   }
-  .counter-tabs-row .counter-tabs {
+  .counter-search-row .counter-search {
     flex: 1;
     min-width: 0;
   }

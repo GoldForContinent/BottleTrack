@@ -21,6 +21,7 @@ import {
   BookOpen,
   Boxes,
   Check,
+  CheckCircle2,
   ChevronDown,
   CircleDollarSign,
   ClipboardCheck,
@@ -239,6 +240,20 @@ function AppPage() {
   const [busy, setBusy] = useState(false);
   const [lightMode, setLightMode] = useState(false);
   const [chargeConfirmOpen, setChargeConfirmOpen] = useState(false);
+  // Post-charge receipt: a short-lived centered card replaces the old
+  // "Sale recorded." strip for sale successes. Errors and validation
+  // notices keep the strip so they never vanish unasked.
+  const [saleCard, setSaleCard] = useState<null | {
+    kind: "recorded" | "offline";
+    total: number;
+    pay: string;
+    count: number;
+  }>(null);
+  useEffect(() => {
+    if (!saleCard) return;
+    const timer = setTimeout(() => setSaleCard(null), 2600);
+    return () => clearTimeout(timer);
+  }, [saleCard]);
   // Carry-over made physical: suggest the last shift's counted cash as this
   // shift's opening float. The operator still confirms (or corrects) it once
   // before Start shift — nothing is recorded without that confirmation.
@@ -388,6 +403,7 @@ function AppPage() {
     }
     setBusy(true);
     setNotice("");
+    const receipt = { total: roundTotal, pay: payment, count: round.length };
     const sales = round.map((item) => ({
       drinkId: item.drinkId,
       size: item.size,
@@ -401,7 +417,7 @@ function AppPage() {
       await queueOffline(sales);
       setRound([]);
       setRoundId("");
-      setNotice("Sale saved on this device. It will sync when you’re back online.");
+      setSaleCard({ kind: "offline", ...receipt });
       setBusy(false);
       return;
     }
@@ -411,14 +427,14 @@ function AppPage() {
       setRoundId("");
       setCustomer("");
       await refresh();
-      setNotice("Sale recorded.");
+      setSaleCard({ kind: "recorded", ...receipt });
     } catch (error) {
       if (!navigator.onLine) {
         try {
           await queueOffline(sales);
           setRound([]);
           setRoundId("");
-          setNotice("Sale saved on this device. It will sync when you’re back online.");
+          setSaleCard({ kind: "offline", ...receipt });
         } catch {
           setNotice("This device could not save the sale. Keep this screen open and retry.");
         }
@@ -907,15 +923,7 @@ function AppPage() {
               </div>
               <div className="button-row">
                 <span className="metric-label">Payment</span>
-                <span className="status-chip">
-                  {payment === "cash"
-                    ? "Cash"
-                    : payment === "mpesa"
-                      ? "M-Pesa"
-                      : payment === "deni"
-                        ? "Customer debt"
-                        : "Owner take"}
-                </span>
+                <span className="status-chip">{paymentLabel(payment)}</span>
                 <strong className="ml-auto">{formatKes(roundTotal)}</strong>
               </div>
               {payment === "owner" && (
@@ -947,6 +955,38 @@ function AppPage() {
                   Confirm — charge {formatKes(roundTotal)}
                 </Button>
               </DialogFooter>
+            </DialogContent>
+          </Dialog>
+
+          <Dialog
+            open={saleCard !== null}
+            onOpenChange={(open) => {
+              if (!open) setSaleCard(null);
+            }}
+          >
+            <DialogContent className="max-w-sm">
+              <DialogHeader className="items-center sm:text-center">
+                <CheckCircle2 size={42} className="text-[var(--positive)]" />
+                <DialogTitle>
+                  {saleCard?.kind === "offline" ? "Saved on this device" : "Sale recorded"}
+                </DialogTitle>
+              </DialogHeader>
+              {saleCard && (
+                <>
+                  <p className="text-center text-3xl font-extrabold">{formatKes(saleCard.total)}</p>
+                  <div className="flex justify-center gap-2">
+                    <span className="status-chip">{paymentLabel(saleCard.pay)}</span>
+                    <span className="status-chip online">
+                      {saleCard.count} item{saleCard.count === 1 ? "" : "s"}
+                    </span>
+                  </div>
+                  <p className="metric-note text-center">
+                    {saleCard.kind === "offline"
+                      ? "It will sync when you’re back online."
+                      : "Added to today’s sales."}
+                  </p>
+                </>
+              )}
             </DialogContent>
           </Dialog>
 
@@ -2838,6 +2878,16 @@ function DebtsView({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
       </section>
     </div>
   );
+}
+
+function paymentLabel(pay: string) {
+  return pay === "cash"
+    ? "Cash"
+    : pay === "mpesa"
+      ? "M-Pesa"
+      : pay === "deni"
+        ? "Customer debt"
+        : "Owner take";
 }
 
 // Profit over a set of sale rows: revenue nets returns and excludes owner

@@ -1,17 +1,31 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import {
   ArrowDownToLine,
   Boxes,
-  ChevronDown,
   ClipboardCheck,
-  FileText,
+  MoreVertical,
   PackagePlus,
   Plus,
+  Trash2,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -52,9 +66,18 @@ export function StockView({
   const currentShift = data.shifts.find(
     (shift) => shift.user_id === data.user.id && shift.close_at === null,
   );
-  const [showForm, setShowForm] = useState(false);
+  const [stockTab, setStockTab] = useState<"products" | "barrels" | "count">("products");
+  const [search, setSearch] = useState("");
   const [editing, setEditing] = useState<Drink | null>(null);
+  const [productSheetOpen, setProductSheetOpen] = useState(false);
+  const [receiveOpen, setReceiveOpen] = useState(false);
+  const [wasteTarget, setWasteTarget] = useState<Drink | null>(null);
+  const [countOpen, setCountOpen] = useState(false);
+  const [removeTarget, setRemoveTarget] = useState<Drink | null>(null);
   const [selectedId, setSelectedId] = useState(data.drinks[0]?.id ?? "");
+  const [barrelDrinkId, setBarrelDrinkId] = useState(
+    data.drinks.find((drink) => drink.keg === 1)?.id ?? "",
+  );
   // Quantity fields are strings so they start blank and can be erased —
   // number state used to snap back to a hardcoded 0 while typing.
   const [quantity, setQuantity] = useState("");
@@ -64,22 +87,10 @@ export function StockView({
   const [paidFromDrawer, setPaidFromDrawer] = useState(false);
   const [paidCost, setPaidCost] = useState("");
   const [barrelQty, setBarrelQty] = useState("");
-  const [targetBarrels, setTargetBarrels] = useState(String(data.drinks[0]?.barrels ?? 0));
+  const [targetBarrels, setTargetBarrels] = useState(
+    String(data.drinks.find((drink) => drink.keg === 1)?.barrels ?? 0),
+  );
   const [counts, setCounts] = useState<Record<string, string>>({});
-  // Receive/waste live in a panel opened from the sticky section header so
-  // the forms never sit below a long product list.
-  const [adjustPanel, setAdjustPanel] = useState<null | "receive" | "waste">(null);
-  const panelAnchorRef = useRef<HTMLDivElement>(null);
-
-  function revealPanel() {
-    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    requestAnimationFrame(() =>
-      panelAnchorRef.current?.scrollIntoView({
-        behavior: reduceMotion ? "auto" : "smooth",
-        block: "start",
-      }),
-    );
-  }
   const [note, setNote] = useState("");
   const [wasteNote, setWasteNote] = useState("");
   const [message, setMessageState] = useState<{ text: string; kind: "success" | "error" }>({
@@ -91,19 +102,46 @@ export function StockView({
     setMessageState({ text, kind });
   }
   const [busy, setBusy] = useState(false);
+
+  // Forms live in a side sheet on desktop, a bottom sheet on phones.
+  const [isNarrow, setIsNarrow] = useState(
+    () => typeof window !== "undefined" && window.matchMedia("(max-width: 700px)").matches,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 700px)");
+    const onChange = () => setIsNarrow(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+
   const selected = data.drinks.find((drink) => drink.id === selectedId) ?? data.drinks[0];
+  const kegs = data.drinks.filter((drink) => drink.keg === 1);
+  const barrelDrink = kegs.find((drink) => drink.id === barrelDrinkId) ?? kegs[0];
 
   useEffect(
-    () => setTargetBarrels(String(selected?.barrels ?? 0)),
-    [selected?.barrels, selected?.id],
+    () => setTargetBarrels(String(barrelDrink?.barrels ?? 0)),
+    [barrelDrink?.barrels, barrelDrink?.id],
   );
+
+  const query = search.trim().toLowerCase();
+  const visibleDrinks = query
+    ? data.drinks.filter((drink) => drink.name.toLowerCase().includes(query))
+    : data.drinks;
+
+  function describeDrink(drink: Drink): string {
+    return drink.keg === 1
+      ? "Keg"
+      : drink.goods === 1
+        ? drink.unit || "Goods"
+        : `${drink.size} ml bottle`;
+  }
 
   async function submitProduct(input: ProductValues) {
     setBusy(true);
     setMessage("");
     try {
       await saveDrinkFn({ data: { ...input, ...(editing ? { id: editing.id } : {}) } });
-      setShowForm(false);
+      setProductSheetOpen(false);
       setEditing(null);
       await onRefresh();
     } catch (error) {
@@ -136,6 +174,7 @@ export function StockView({
       setQuantity("");
       setPaidFromDrawer(false);
       setPaidCost("");
+      setReceiveOpen(false);
       setMessage(
         tillPaid > 0
           ? `Stock received — drawer reduced by ${formatKes(tillPaid)}.`
@@ -151,12 +190,12 @@ export function StockView({
 
   async function submitWaste(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!selected) return;
+    if (!wasteTarget) return;
     setBusy(true);
     try {
       await wasteFn({
         data: {
-          drinkId: selected.id,
+          drinkId: wasteTarget.id,
           quantity: Number(wasteQuantity),
           note: wasteNote,
           operationId: crypto.randomUUID(),
@@ -164,6 +203,7 @@ export function StockView({
       });
       setWasteQuantity("");
       setWasteNote("");
+      setWasteTarget(null);
       setMessage("Stock loss recorded.");
       await onRefresh();
     } catch (error) {
@@ -187,6 +227,7 @@ export function StockView({
         ledger?: number;
       } | null;
       setNote("");
+      setCountOpen(false);
       if (result && result.variance_ok === false) {
         setMessage(
           `Shelf count saved, but it does NOT reconcile — expected sales ${formatKes(
@@ -208,12 +249,12 @@ export function StockView({
   }
 
   async function submitBarrels(action: "add" | "set" | "tap") {
-    if (!selected || selected.keg !== 1) return;
+    if (!barrelDrink || barrelDrink.keg !== 1) return;
     setBusy(true);
     try {
       const quantity =
         action === "add" ? Number(barrelQty) : action === "set" ? Number(targetBarrels) : 0;
-      await barrelFn({ data: { drinkId: selected.id, action, quantity } });
+      await barrelFn({ data: { drinkId: barrelDrink.id, action, quantity } });
       setMessage(
         action === "tap"
           ? "Next barrel tapped. Old leftover was recorded as waste."
@@ -227,106 +268,233 @@ export function StockView({
     }
   }
 
+  async function submitRemove() {
+    if (!removeTarget) return;
+    setBusy(true);
+    try {
+      await removeDrinkFn({ data: { id: removeTarget.id } });
+      setRemoveTarget(null);
+      setMessage(`${removeTarget.name} removed from the stock list.`);
+      await onRefresh();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not remove the product.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const sheetSide = isNarrow ? "bottom" : "right";
+
   return (
     <>
-      <div className="section-block section-first">
-        <div className="section-head stock-actions">
-          <div>
-            <h2>Products on hand</h2>
-            <p>Keep prices and available stock current</p>
-          </div>
-          <div className="button-row">
-            {role === "owner" && (
-              <Button
-                size="sm"
-                onClick={() => {
-                  const opening = !showForm;
-                  setEditing(null);
-                  setAdjustPanel(null);
-                  setShowForm(opening);
-                  if (opening) revealPanel();
-                }}
+      <div className="stock-head">
+        <div className="stock-tabs" role="tablist" aria-label="Stock sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={stockTab === "products"}
+            className={`counter-tab${stockTab === "products" ? " active" : ""}`}
+            onClick={() => setStockTab("products")}
+          >
+            Products
+          </button>
+          {role === "owner" && (
+            <>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={stockTab === "barrels"}
+                className={`counter-tab${stockTab === "barrels" ? " active" : ""}`}
+                onClick={() => setStockTab("barrels")}
               >
-                <PackagePlus size={15} />
-                Add product
-              </Button>
-            )}
-            {data.drinks.length > 0 && (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={!currentShift}
-                title={currentShift ? undefined : "Start a shift first"}
-                onClick={() => {
-                  const opening = adjustPanel === null;
-                  setShowForm(false);
-                  setEditing(null);
-                  setAdjustPanel(opening ? "receive" : null);
-                  if (opening) revealPanel();
-                }}
+                Barrel reserve
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={stockTab === "count"}
+                className={`counter-tab${stockTab === "count" ? " active" : ""}`}
+                onClick={() => setStockTab("count")}
               >
-                <ArrowDownToLine size={15} />
-                Receive stock
-              </Button>
-            )}
-          </div>
-        </div>
-        <div className="stock-panel-anchor" ref={panelAnchorRef}>
-          {showForm && role === "owner" && (
-            <ProductForm
-              key={editing?.id ?? "new"}
-              drink={editing}
-              busy={busy}
-              onCancel={() => {
-                setShowForm(false);
-                setEditing(null);
-              }}
-              onSave={submitProduct}
-            />
+                Shelf count
+              </button>
+            </>
           )}
-          {adjustPanel && data.drinks.length > 0 && (
-            <form
-              className="section-block form-fields"
-              onSubmit={adjustPanel === "receive" ? submitRestock : submitWaste}
-            >
-              <div className="button-row">
+        </div>
+        <div className="stock-tools">
+          {stockTab === "products" && data.drinks.length > 0 && (
+            <div className="stock-search">
+              <Input
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search products"
+                aria-label="Search products"
+              />
+              {search !== "" && (
                 <Button
                   type="button"
-                  size="sm"
-                  variant={adjustPanel === "receive" ? "secondary" : "outline"}
-                  aria-pressed={adjustPanel === "receive"}
-                  onClick={() => setAdjustPanel("receive")}
-                >
-                  <ArrowDownToLine size={14} />
-                  Receive
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={adjustPanel === "waste" ? "secondary" : "outline"}
-                  aria-pressed={adjustPanel === "waste"}
-                  onClick={() => setAdjustPanel("waste")}
+                  variant="outline"
+                  size="icon"
+                  aria-label="Clear search"
+                  onClick={() => setSearch("")}
                 >
                   <X size={14} />
-                  Record waste
                 </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="ml-auto"
-                  onClick={() => setAdjustPanel(null)}
-                >
-                  Close
-                </Button>
+              )}
+            </div>
+          )}
+          {role === "owner" && (
+            <Button
+              size="sm"
+              onClick={() => {
+                setEditing(null);
+                setProductSheetOpen(true);
+              }}
+            >
+              <PackagePlus size={15} />
+              Add product
+            </Button>
+          )}
+          {data.drinks.length > 0 && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!currentShift}
+              title={currentShift ? undefined : "Start a shift first"}
+              onClick={() => setReceiveOpen(true)}
+            >
+              <ArrowDownToLine size={15} />
+              Receive stock
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {message.text && (
+        <p
+          className={`inline-message${message.kind === "success" ? " success" : ""} mb-3`}
+          role="status"
+        >
+          {message.text}
+        </p>
+      )}
+
+      {stockTab === "products" &&
+        (data.drinks.length === 0 ? (
+          <EmptyNote>No products yet. Add the first bottle, keg, or item.</EmptyNote>
+        ) : visibleDrinks.length === 0 ? (
+          <p className="field-help">No product named “{search.trim()}” — check the spelling.</p>
+        ) : (
+          <div className="stock-table">
+            <div className="stock-row stock-row-head" aria-hidden>
+              <span>Product</span>
+              <span className="stock-price">Price</span>
+              <span className="stock-qty">Stock</span>
+              <span />
+            </div>
+            {visibleDrinks.map((drink) => (
+              <div className="stock-row" key={drink.id}>
+                <div className="stock-name">
+                  <strong>{drink.name}</strong>
+                  <span>
+                    {describeDrink(drink)}
+                    <span className="stock-price-inline">
+                      {" "}
+                      · {formatKes(drink.full_price)} {drink.goods ? "per unit" : "full"}
+                    </span>
+                  </span>
+                </div>
+                <span className="stock-price">{formatKes(drink.full_price)}</span>
+                <div className="stock-side">
+                  <div className="stock-qty">
+                    <strong>
+                      {stockUnits(drink).toLocaleString("en-KE", { maximumFractionDigits: 1 })}
+                    </strong>
+                    <span>{drink.keg ? "ml" : drink.unit || "units"}</span>
+                  </div>
+                  {role === "owner" && (
+                    <div className="stock-row-actions">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setEditing(drink);
+                          setProductSheetOpen(true);
+                        }}
+                      >
+                        Edit
+                      </Button>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`More actions for ${drink.name}`}
+                          >
+                            <MoreVertical size={16} />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem
+                            onClick={() => {
+                              setSelectedId(drink.id);
+                              setReceiveOpen(true);
+                            }}
+                          >
+                            <ArrowDownToLine size={15} />
+                            Receive stock
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() => {
+                              setSelectedId(drink.id);
+                              setWasteTarget(drink);
+                            }}
+                          >
+                            <X size={15} />
+                            Record waste
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            className="text-destructive"
+                            onClick={() => setRemoveTarget(drink)}
+                          >
+                            <Trash2 size={15} />
+                            Remove product
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
+                  )}
+                </div>
               </div>
-              <Field label="Product">
-                <Select value={selected?.id ?? ""} onValueChange={setSelectedId}>
+            ))}
+          </div>
+        ))}
+
+      {stockTab === "barrels" && role === "owner" && (
+        <div className="section-block section-first stock-panel">
+          <div className="section-head">
+            <div>
+              <h2>Barrel reserve</h2>
+              <p>
+                {barrelDrink
+                  ? `${barrelDrink.name} · ${barrelDrink.barrel_ml.toLocaleString("en-KE")} ml per barrel`
+                  : "No kegs in stock"}
+              </p>
+            </div>
+            <Boxes size={18} />
+          </div>
+          {kegs.length === 0 ? (
+            <EmptyNote>No keg products yet — add a keg to manage its barrel reserve.</EmptyNote>
+          ) : (
+            <div className="form-grid">
+              <Field label="Keg">
+                <Select value={barrelDrink?.id ?? ""} onValueChange={setBarrelDrinkId}>
                   <SelectTrigger>
-                    <SelectValue />
+                    <SelectValue placeholder="Choose a keg" />
                   </SelectTrigger>
                   <SelectContent>
-                    {data.drinks.map((drink) => (
+                    {kegs.map((drink) => (
                       <SelectItem key={drink.id} value={drink.id}>
                         {drink.name}
                       </SelectItem>
@@ -334,267 +502,294 @@ export function StockView({
                   </SelectContent>
                 </Select>
               </Field>
-              <Field label={`Quantity · ${selected?.keg ? "ml" : selected?.unit || "units"}`}>
-                {adjustPanel === "receive" ? (
-                  <Input
-                    type="number"
-                    min="0.1"
-                    step="0.1"
-                    required
-                    value={quantity}
-                    onChange={(event) => setQuantity(event.target.value)}
-                  />
-                ) : (
-                  <Input
-                    type="number"
-                    min="0.1"
-                    step="0.1"
-                    required
-                    value={wasteQuantity}
-                    onChange={(event) => setWasteQuantity(event.target.value)}
-                  />
-                )}
+              <Field label="Sealed barrels to receive">
+                <Input
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={barrelQty}
+                  onChange={(event) => setBarrelQty(event.target.value)}
+                />
               </Field>
-              {adjustPanel === "receive" && (
-                <>
-                  <Field label="Paid with">
-                    <Select
-                      value={paidFromDrawer ? "drawer" : "other"}
-                      onValueChange={(value) => setPaidFromDrawer(value === "drawer")}
-                    >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="other">Owner pays (not drawer cash)</SelectItem>
-                        <SelectItem value="drawer">Cash from the drawer</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </Field>
-                  {paidFromDrawer && (
-                    <Field label="Cash paid from the drawer · KES">
-                      <Input
-                        type="number"
-                        min="1"
-                        inputMode="numeric"
-                        required
-                        value={paidCost}
-                        onFocus={(event) => event.currentTarget.select()}
-                        onChange={(event) => setPaidCost(event.target.value)}
-                      />
-                    </Field>
-                  )}
-                </>
-              )}
-              {adjustPanel === "waste" && (
-                <Field label="Reason (required)">
-                  <Input
-                    required
-                    maxLength={120}
-                    placeholder="Spill, breakage, expiry…"
-                    value={wasteNote}
-                    onChange={(event) => setWasteNote(event.target.value)}
-                  />
-                </Field>
-              )}
-              <Button type="submit" variant="outline" disabled={busy}>
-                {adjustPanel === "receive" ? (
-                  <>
-                    <Plus size={14} />
-                    Receive stock
-                  </>
-                ) : (
-                  <>
-                    <X size={14} />
-                    Record stock loss
-                  </>
-                )}
-              </Button>
-            </form>
-          )}
-        </div>
-        {message.text && (
-          <p
-            className={`inline-message${message.kind === "success" ? " success" : ""} mb-3`}
-            role="status"
-          >
-            {message.text}
-          </p>
-        )}
-        {data.drinks.length === 0 ? (
-          <EmptyNote>No products yet. Add the first bottle, keg, or item.</EmptyNote>
-        ) : (
-          <div className="data-list">
-            {data.drinks.map((drink) => (
-              <div className="data-row" key={drink.id}>
-                <div className="data-row-main">
-                  <strong>{drink.name}</strong>
-                  <span>
-                    {drink.keg
-                      ? "Keg"
-                      : drink.goods
-                        ? drink.unit || "Goods"
-                        : `${drink.size} ml bottle`}{" "}
-                    · {formatKes(drink.full_price)} {drink.goods ? "per unit" : "full"}
-                  </span>
-                </div>
-                <div className="data-row-side">
-                  <strong>
-                    {stockUnits(drink).toLocaleString("en-KE", { maximumFractionDigits: 1 })}
-                  </strong>
-                  <span className="metric-note">{drink.keg ? "ml" : drink.unit || "units"}</span>
-                </div>
-                {role === "owner" && (
-                  <div className="button-row">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      title="Edit product"
-                      aria-label={`Edit ${drink.name}`}
-                      onClick={() => {
-                        setEditing(drink);
-                        setShowForm(true);
-                      }}
-                    >
-                      <FileText size={14} />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      title="Remove product"
-                      aria-label={`Remove ${drink.name}`}
-                      onClick={async () => {
-                        if (!window.confirm(`Remove ${drink.name} from the stock list?`)) return;
-                        await removeDrinkFn({ data: { id: drink.id } });
-                        await onRefresh();
-                      }}
-                    >
-                      <X size={14} />
-                    </Button>
-                  </div>
-                )}
+              <Field label="Set reserve count">
+                <Input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={targetBarrels}
+                  onChange={(event) => setTargetBarrels(event.target.value)}
+                />
+              </Field>
+              <div className="wide button-row items-end">
+                <Button
+                  variant="outline"
+                  disabled={busy || !(Number(barrelQty) >= 1)}
+                  onClick={() => void submitBarrels("add")}
+                >
+                  <Plus size={14} />
+                  Receive sealed
+                </Button>
+                <Button variant="outline" disabled={busy} onClick={() => void submitBarrels("set")}>
+                  Set reserve to {Number(targetBarrels) || 0}
+                </Button>
+                <Button
+                  disabled={busy || (barrelDrink?.barrels ?? 0) < 1}
+                  onClick={() => void submitBarrels("tap")}
+                >
+                  Tap next barrel
+                </Button>
               </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {role === "owner" && selected?.keg === 1 && (
-        <div className="section-block">
-          <div className="section-head">
-            <div>
-              <h2>Barrel reserve</h2>
-              <p>
-                {selected.name} · {selected.barrel_ml.toLocaleString("en-KE")} ml per barrel
-              </p>
             </div>
-            <Boxes size={18} />
-          </div>
-          <div className="form-grid">
-            <Field label="Sealed barrels to receive">
-              <Input
-                type="number"
-                min="1"
-                step="1"
-                value={barrelQty}
-                onChange={(event) => setBarrelQty(event.target.value)}
-              />
-            </Field>
-            <Field label="Set reserve count">
-              <Input
-                type="number"
-                min="0"
-                step="1"
-                value={targetBarrels}
-                onChange={(event) => setTargetBarrels(event.target.value)}
-              />
-            </Field>
-            <div className="wide button-row items-end">
-              <Button
-                variant="outline"
-                disabled={busy || !(Number(barrelQty) >= 1)}
-                onClick={() => void submitBarrels("add")}
-              >
-                <Plus size={14} />
-                Receive sealed
-              </Button>
-              <Button variant="outline" disabled={busy} onClick={() => void submitBarrels("set")}>
-                Set reserve to {Number(targetBarrels) || 0}
-              </Button>
-              <Button
-                disabled={busy || selected.barrels < 1}
-                onClick={() => void submitBarrels("tap")}
-              >
-                Tap next barrel
-              </Button>
-            </div>
-          </div>
+          )}
         </div>
       )}
 
-      {role === "owner" && data.drinks.length > 0 && (
-        <Collapsible defaultOpen={false} className="section-block">
+      {stockTab === "count" && role === "owner" && (
+        <div className="section-block section-first stock-panel">
           <div className="section-head">
             <div>
               <h2>Count the shelf</h2>
               <p>Save a physical count and reset available stock</p>
             </div>
-            <CollapsibleTrigger asChild>
-              <Button variant="outline" size="sm" className="count-trigger">
-                Count now
-                <ChevronDown size={14} />
-              </Button>
-            </CollapsibleTrigger>
+            <Button size="sm" onClick={() => setCountOpen(true)}>
+              <ClipboardCheck size={15} />
+              Count now
+            </Button>
           </div>
-          <CollapsibleContent>
-            <form className="form-fields" onSubmit={submitTake}>
-              <div className="data-list">
-                {data.drinks.map((drink) => (
-                  <div className="data-row" key={drink.id}>
-                    <div className="data-row-main">
-                      <strong>{drink.name}</strong>
-                      <span>{drink.keg ? "Count the total ml" : drink.unit || "Count units"}</span>
-                    </div>
-                    <Input
-                      aria-label={`Count ${drink.name}`}
-                      className="max-w-32"
-                      type="number"
-                      min="0"
-                      step="0.1"
-                      required
-                      value={counts[drink.id] ?? String(stockUnits(drink))}
-                      onChange={(event) => setCounts({ ...counts, [drink.id]: event.target.value })}
-                    />
+          {data.stocktakes.length === 0 ? (
+            <EmptyNote>No shelf counts yet — save the first one after a physical count.</EmptyNote>
+          ) : (
+            <div className="data-list">
+              {data.stocktakes.slice(0, 6).map((take) => (
+                <div className="data-row" key={take.id}>
+                  <div className="data-row-main">
+                    <strong>Shelf count</strong>
+                    <span>
+                      {new Date(take.t).toLocaleString("en-KE")} · {take.by_name || "Owner"}
+                    </span>
                   </div>
-                ))}
-              </div>
-              <Field label="Note (optional)">
+                  <span className="metric-note">{take.note || "Saved"}</span>
+                  <VarianceChip totals={take.totals} />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ——— Forms live in sheets: side on desktop, bottom on phones ——— */}
+      <Sheet open={productSheetOpen} onOpenChange={setProductSheetOpen}>
+        <SheetContent side={sheetSide} className="stock-sheet">
+          <SheetHeader>
+            <SheetTitle>{editing ? `Edit ${editing.name}` : "Add product"}</SheetTitle>
+          </SheetHeader>
+          <div className="stock-sheet-body">
+            <ProductForm
+              key={editing?.id ?? "new"}
+              drink={editing}
+              busy={busy}
+              onCancel={() => {
+                setProductSheetOpen(false);
+                setEditing(null);
+              }}
+              onSave={submitProduct}
+            />
+          </div>
+        </SheetContent>
+      </Sheet>
+
+      <Sheet
+        open={receiveOpen}
+        onOpenChange={(open) => {
+          setReceiveOpen(open);
+          if (!open) {
+            setQuantity("");
+            setPaidFromDrawer(false);
+            setPaidCost("");
+          }
+        }}
+      >
+        <SheetContent side={sheetSide} className="stock-sheet">
+          <SheetHeader>
+            <SheetTitle>Receive stock</SheetTitle>
+          </SheetHeader>
+          <form className="form-fields stock-sheet-body" onSubmit={submitRestock}>
+            <Field label="Product">
+              <Select value={selected?.id ?? ""} onValueChange={setSelectedId}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {data.drinks.map((drink) => (
+                    <SelectItem key={drink.id} value={drink.id}>
+                      {drink.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field label={`Quantity · ${selected?.keg ? "ml" : selected?.unit || "units"}`}>
+              <Input
+                type="number"
+                min="0.1"
+                step="0.1"
+                required
+                value={quantity}
+                onChange={(event) => setQuantity(event.target.value)}
+              />
+            </Field>
+            <Field label="Paid with">
+              <Select
+                value={paidFromDrawer ? "drawer" : "other"}
+                onValueChange={(value) => setPaidFromDrawer(value === "drawer")}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="other">Owner pays (not drawer cash)</SelectItem>
+                  <SelectItem value="drawer">Cash from the drawer</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+            {paidFromDrawer && (
+              <Field label="Cash paid from the drawer · KES">
                 <Input
-                  value={note}
-                  onChange={(event) => setNote(event.target.value)}
-                  maxLength={120}
+                  type="number"
+                  min="1"
+                  inputMode="numeric"
+                  required
+                  value={paidCost}
+                  onFocus={(event) => event.currentTarget.select()}
+                  onChange={(event) => setPaidCost(event.target.value)}
                 />
               </Field>
-              <Button type="submit" disabled={busy}>
-                <ClipboardCheck size={15} />
-                Save shelf count
-              </Button>
-            </form>
-            {data.stocktakes.slice(0, 4).map((take) => (
-              <div className="data-row" key={take.id}>
-                <div className="data-row-main">
-                  <strong>Shelf count</strong>
-                  <span>
-                    {new Date(take.t).toLocaleString("en-KE")} · {take.by_name || "Owner"}
-                  </span>
+            )}
+            <Button type="submit" disabled={busy}>
+              <Plus size={14} />
+              Receive stock
+            </Button>
+          </form>
+        </SheetContent>
+      </Sheet>
+
+      <Sheet open={wasteTarget !== null} onOpenChange={(open) => !open && setWasteTarget(null)}>
+        <SheetContent side={sheetSide} className="stock-sheet">
+          <SheetHeader>
+            <SheetTitle>Record waste</SheetTitle>
+          </SheetHeader>
+          <form className="form-fields stock-sheet-body" onSubmit={submitWaste}>
+            <Field label="Product">
+              <Select
+                value={wasteTarget?.id ?? ""}
+                onValueChange={(value) =>
+                  setWasteTarget(data.drinks.find((drink) => drink.id === value) ?? null)
+                }
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {data.drinks.map((drink) => (
+                    <SelectItem key={drink.id} value={drink.id}>
+                      {drink.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field label={`Quantity · ${wasteTarget?.keg ? "ml" : wasteTarget?.unit || "units"}`}>
+              <Input
+                type="number"
+                min="0.1"
+                step="0.1"
+                required
+                value={wasteQuantity}
+                onChange={(event) => setWasteQuantity(event.target.value)}
+              />
+            </Field>
+            <Field label="Reason (required)">
+              <Input
+                required
+                maxLength={120}
+                placeholder="Spill, breakage, expiry…"
+                value={wasteNote}
+                onChange={(event) => setWasteNote(event.target.value)}
+              />
+            </Field>
+            <Button type="submit" variant="outline" disabled={busy}>
+              <X size={14} />
+              Record stock loss
+            </Button>
+          </form>
+        </SheetContent>
+      </Sheet>
+
+      <Sheet open={countOpen} onOpenChange={setCountOpen}>
+        <SheetContent side={sheetSide} className="stock-sheet">
+          <SheetHeader>
+            <SheetTitle>Count the shelf</SheetTitle>
+          </SheetHeader>
+          <form className="form-fields stock-sheet-body" onSubmit={submitTake}>
+            <div className="data-list">
+              {data.drinks.map((drink) => (
+                <div className="data-row" key={drink.id}>
+                  <div className="data-row-main">
+                    <strong>{drink.name}</strong>
+                    <span>{drink.keg ? "Count the total ml" : drink.unit || "Count units"}</span>
+                  </div>
+                  <Input
+                    aria-label={`Count ${drink.name}`}
+                    className="max-w-32"
+                    type="number"
+                    min="0"
+                    step="0.1"
+                    required
+                    value={counts[drink.id] ?? String(stockUnits(drink))}
+                    onChange={(event) => setCounts({ ...counts, [drink.id]: event.target.value })}
+                  />
                 </div>
-                <span className="metric-note">{take.note || "Saved"}</span>
-                <VarianceChip totals={take.totals} />
-              </div>
-            ))}
-          </CollapsibleContent>
-        </Collapsible>
-      )}
+              ))}
+            </div>
+            <Field label="Note (optional)">
+              <Input
+                value={note}
+                onChange={(event) => setNote(event.target.value)}
+                maxLength={120}
+              />
+            </Field>
+            <Button type="submit" disabled={busy}>
+              <ClipboardCheck size={15} />
+              Save shelf count
+            </Button>
+          </form>
+        </SheetContent>
+      </Sheet>
+
+      <Dialog open={removeTarget !== null} onOpenChange={(open) => !open && setRemoveTarget(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Remove {removeTarget?.name}?</DialogTitle>
+          </DialogHeader>
+          <p className="supporting-copy">
+            It disappears from the Counter and this stock list. Past sales stay in History.
+          </p>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setRemoveTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={busy}
+              onClick={() => void submitRemove()}
+            >
+              <Trash2 size={14} />
+              Remove product
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

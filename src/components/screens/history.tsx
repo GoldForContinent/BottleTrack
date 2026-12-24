@@ -1,7 +1,14 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { Activity, ArrowDownToLine, RefreshCw, RotateCcw } from "lucide-react";
+import { Activity, ArrowDownToLine, CalendarDays, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { getSalesReport, returnSale } from "@/lib/kaunta.functions";
 import { formatKes } from "@/lib/kaunta.rules";
 import { type Dashboard, type Drink, type Sale, EmptyNote } from "./shared";
@@ -122,6 +129,40 @@ export function describeChange(change: ChangeRow, drinks: Drink[]) {
   }
 }
 
+function startOfDay(time: number): number {
+  const d = new Date(time);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+function payLabel(pay: string): string {
+  return pay === "mpesa" ? "M-Pesa" : pay === "deni" ? "Debt" : pay === "owner" ? "Owner" : "Cash";
+}
+
+// HH:MM for today, "Yesterday HH:MM", "21 Dec HH:MM" — never seconds.
+function formatWhen(time: number): string {
+  const d = new Date(time);
+  const hm = d.toLocaleTimeString("en-KE", { hour: "2-digit", minute: "2-digit", hour12: false });
+  const today = startOfDay(Date.now());
+  const day = startOfDay(time);
+  if (day === today) return hm;
+  if (day === today - 86_400_000) return `Yesterday ${hm}`;
+  return `${d.toLocaleDateString("en-KE", { day: "numeric", month: "short" })} ${hm}`;
+}
+
+function dayLabel(time: number): string {
+  const today = startOfDay(Date.now());
+  const day = startOfDay(time);
+  if (day === today) return "Today";
+  if (day === today - 86_400_000) return "Yesterday";
+  return new Date(time).toLocaleDateString("en-KE", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
 export function HistoryView({
   data,
   onRefresh,
@@ -131,16 +172,25 @@ export function HistoryView({
 }) {
   const returnFn = useServerFn(returnSale);
   const reportFn = useServerFn(getSalesReport);
-  const [rows, setRows] = useState<Sale[]>(data.recentSales);
-  const [customReport, setCustomReport] = useState(false);
+  // Today is the default range; the full loaded history is one toggle away
+  // (longer date ranges live in Owner desk → Money).
+  const [todayActive, setTodayActive] = useState(true);
+  const [serverToday, setServerToday] = useState<Sale[] | null>(null);
   const [message, setMessage] = useState("");
   const [busyId, setBusyId] = useState<number | null>(null);
   const [activityFilter, setActivityFilter] = useState("all");
-  useEffect(() => {
-    if (!customReport) setRows(data.recentSales);
-  }, [data.recentSales, customReport]);
+  const [view, setView] = useState<"sales" | "activity">("sales");
+  const [returnTarget, setReturnTarget] = useState<Sale | null>(null);
 
-  async function loadToday() {
+  const base = serverToday ?? data.recentSales;
+  const salesRows = base.filter(
+    (sale) =>
+      !sale.drink.startsWith("_") &&
+      (!todayActive || startOfDay(sale.t) === startOfDay(Date.now())),
+  );
+
+  async function enableToday() {
+    setTodayActive(true);
     const start = new Date();
     start.setHours(0, 0, 0, 0);
     const end = new Date();
@@ -149,21 +199,27 @@ export function HistoryView({
       const { sales, truncated } = await reportFn({
         data: { from: start.getTime(), until: end.getTime() },
       });
-      setRows(sales);
-      setCustomReport(true);
+      setServerToday(sales);
       setMessage(
         truncated
           ? "Showing the most recent 4,000 sales for today — load a narrower range for the full list."
           : "",
       );
     } catch (error) {
+      // The client-side filter over the loaded snapshot still works.
       setMessage(error instanceof Error ? error.message : "Could not load today’s report.");
     }
   }
 
-  async function exportCsv() {
+  function enableAll() {
+    setTodayActive(false);
+    setServerToday(null);
+    setMessage("");
+  }
+
+  function exportCsv() {
     const header = ["Time", "Product", "Size", "Qty", "KES", "Payment", "Customer", "Staff"];
-    const lines = rows.map((sale) =>
+    const lines = salesRows.map((sale) =>
       [
         new Date(sale.t).toISOString(),
         data.drinks.find((drink) => drink.id === sale.drink)?.name ?? sale.drink,
@@ -188,6 +244,19 @@ export function HistoryView({
     URL.revokeObjectURL(url);
   }
 
+  // Day groups, newest first, each with its net total (returns subtract).
+  const dayGroups: Array<{ key: string; time: number; sales: Sale[]; total: number }> = [];
+  for (const sale of salesRows) {
+    const key = new Date(sale.t).toDateString();
+    const last = dayGroups[dayGroups.length - 1];
+    if (last && last.key === key) {
+      last.sales.push(sale);
+      last.total += sale.price;
+    } else {
+      dayGroups.push({ key, time: sale.t, sales: [sale], total: sale.price });
+    }
+  }
+
   const activityChips: Array<[string, string]> = [
     ["all", "All"],
     ["sales", "Sales"],
@@ -202,141 +271,229 @@ export function HistoryView({
     (change) =>
       activityFilter === "all" || (changeCategories[change.type] ?? "other") === activityFilter,
   );
+
+  async function confirmReturn() {
+    if (!returnTarget) return;
+    setBusyId(returnTarget.id);
+    try {
+      await returnFn({ data: { saleId: returnTarget.id } });
+      setReturnTarget(null);
+      await onRefresh();
+      setMessage("Sale returned and stock restored.");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not return this sale.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   return (
     <>
-      <section className="section-block section-first">
-        <div className="section-head">
-          <div>
-            <h2>Ledger history</h2>
-            <p>Recent transactions from this bar</p>
-          </div>
+      <div className="history-head">
+        <div className="history-tabs counter-tab" role="tablist" aria-label="History views">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === "sales"}
+            className={`counter-tab${view === "sales" ? " active" : ""}`}
+            onClick={() => setView("sales")}
+          >
+            Sales
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === "activity"}
+            className={`counter-tab${view === "activity" ? " active" : ""}`}
+            onClick={() => setView("activity")}
+          >
+            Activity
+          </button>
+        </div>
+        {view === "sales" && (
           <div className="button-row">
-            <Button variant="outline" size="sm" onClick={loadToday}>
-              <RefreshCw size={14} />
-              Today
+            <Button
+              variant={todayActive ? "secondary" : "outline"}
+              size="sm"
+              aria-pressed={todayActive}
+              onClick={() => (todayActive ? enableAll() : enableToday())}
+            >
+              <CalendarDays size={14} />
+              {todayActive ? "Today" : "All loaded"}
             </Button>
             <Button variant="outline" size="sm" onClick={exportCsv}>
               <ArrowDownToLine size={14} />
-              Download CSV
+              CSV
             </Button>
           </div>
-        </div>
-        {message && (
-          <p className="inline-message" role="status">
-            {message}
-          </p>
         )}
-        <div className="data-list">
-          {rows.filter((sale) => !sale.drink.startsWith("_")).length === 0 ? (
-            <EmptyNote>
-              No sales in this date range — widen the dates, or take a sale on the Counter.
-            </EmptyNote>
-          ) : (
-            rows
-              .filter((sale) => !sale.drink.startsWith("_"))
-              .map((sale) => (
-                <div className="data-row" key={sale.id}>
-                  <div className="data-row-main">
-                    <strong>
-                      {data.drinks.find((drink) => drink.id === sale.drink)?.name ?? sale.drink}
-                      {sale.price < 0 ? " · Returned" : ""}
-                    </strong>
-                    <span>
-                      {new Date(sale.t).toLocaleString("en-KE")} · {sale.staff || "Staff"} ·{" "}
-                      {sale.size} × {sale.qty}
-                    </span>
-                  </div>
-                  <div className="data-row-side">
-                    <strong>{formatKes(Math.abs(sale.price))}</strong>
-                    <span className="metric-note">
-                      {sale.pay === "mpesa"
-                        ? "M-Pesa"
-                        : sale.pay === "deni"
-                          ? "Debt"
-                          : sale.pay === "owner"
-                            ? "Owner"
-                            : "Cash"}
-                    </span>
-                  </div>
-                  {sale.price > 0 && sale.reverses_id === null && (
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      disabled={busyId === sale.id}
-                      aria-label={`Return ${data.drinks.find((drink) => drink.id === sale.drink)?.name ?? "sale"}`}
-                      onClick={async () => {
-                        if (!window.confirm("Return this sale and restore its stock?")) return;
-                        setBusyId(sale.id);
-                        try {
-                          await returnFn({ data: { saleId: sale.id } });
-                          await onRefresh();
-                          setMessage("Sale returned and stock restored.");
-                        } catch (error) {
-                          setMessage(
-                            error instanceof Error ? error.message : "Could not return this sale.",
-                          );
-                        } finally {
-                          setBusyId(null);
-                        }
-                      }}
-                    >
-                      <RotateCcw size={14} />
-                    </Button>
-                  )}
-                </div>
-              ))
-          )}
-        </div>
-      </section>
-      <section className="section-block">
-        <div className="section-head">
-          <div>
-            <h2>Activity</h2>
-            <p>
-              Everything the system touched — sales, money, stock and shifts (last{" "}
-              {data.changes.length} events)
-            </p>
-          </div>
-          <Activity size={18} />
-        </div>
-        <div className="button-row mb-3">
-          {activityChips.map(([id, label]) => (
-            <Button
-              key={id}
-              type="button"
-              size="sm"
-              variant={activityFilter === id ? "secondary" : "outline"}
-              aria-pressed={activityFilter === id}
-              onClick={() => setActivityFilter(id)}
-            >
-              {label}
-            </Button>
-          ))}
-        </div>
-        {activityRows.length === 0 ? (
+      </div>
+
+      {message && (
+        <p className="inline-message mb-3" role="status">
+          {message}
+        </p>
+      )}
+
+      {view === "sales" ? (
+        dayGroups.length === 0 ? (
           <EmptyNote>
-            No activity in this category yet — sales, restocks, shifts and money actions read here.
+            {todayActive
+              ? "No sales yet today — take a sale on the Counter, or switch to All loaded."
+              : "No sales in this range — take a sale on the Counter."}
           </EmptyNote>
         ) : (
-          <div className="data-list">
-            {activityRows.map((change) => {
-              const described = describeChange(change, data.drinks);
-              return (
-                <div className="data-row" key={change.seq}>
-                  <div className="data-row-main">
-                    <strong>{described.label}</strong>
-                    {described.detail && <span>{described.detail}</span>}
-                    <span>
-                      {change.uname || "Team member"} ·{" "}
-                      {new Date(change.created_at).toLocaleString("en-KE")}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
+          dayGroups.map((group) => (
+            <div className="sale-group" key={group.key}>
+              <div className="sale-day">
+                <span>{dayLabel(group.time)}</span>
+                <strong>{formatKes(group.total)}</strong>
+              </div>
+              <div className="data-list">
+                {group.sales.map((sale) => {
+                  const name =
+                    data.drinks.find((drink) => drink.id === sale.drink)?.name ?? sale.drink;
+                  // Negative price = money out. A cash/M-Pesa negative is a returned drink;
+                  // an owner take (pay owner) is money lifted from the drawer, not a return.
+                  const isReturn = sale.price < 0 && sale.pay !== "owner";
+                  return (
+                    <div
+                      className={`data-row sale-row${isReturn ? " is-return" : ""}`}
+                      key={sale.id}
+                    >
+                      <span className="sale-time">
+                        {new Date(sale.t).toLocaleTimeString("en-KE", {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                          hour12: false,
+                        })}
+                      </span>
+                      <div className="sale-main">
+                        <strong>
+                          {name}
+                          {isReturn && (
+                            <span className="status-chip danger sale-returned">Returned</span>
+                          )}
+                        </strong>
+                        <span>
+                          {sale.size} × {sale.qty} · {sale.staff || "Staff"}
+                        </span>
+                        <span className="sale-pay-inline">
+                          <span className="status-chip">{payLabel(sale.pay)}</span>
+                        </span>
+                      </div>
+                      <strong className={`sale-amount${isReturn ? " neg" : ""}`}>
+                        {isReturn ? "−" : ""}
+                        {formatKes(Math.abs(sale.price))}
+                      </strong>
+                      <span className="sale-pay">
+                        <span className="status-chip">{payLabel(sale.pay)}</span>
+                      </span>
+                      <div className="sale-action">
+                        {!isReturn && sale.reverses_id === null && (
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            disabled={busyId === sale.id}
+                            aria-label={`Return ${name}`}
+                            title="Return this sale"
+                            onClick={() => setReturnTarget(sale)}
+                          >
+                            <RotateCcw size={14} />
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ))
+        )
+      ) : (
+        <>
+          <div className="button-row mb-3">
+            {activityChips.map(([id, label]) => (
+              <Button
+                key={id}
+                type="button"
+                size="sm"
+                variant={activityFilter === id ? "secondary" : "outline"}
+                aria-pressed={activityFilter === id}
+                onClick={() => setActivityFilter(id)}
+              >
+                {label}
+              </Button>
+            ))}
           </div>
-        )}
-      </section>
+          {activityRows.length === 0 ? (
+            <EmptyNote>
+              No activity in this category yet — sales, restocks, shifts and money actions read
+              here.
+            </EmptyNote>
+          ) : (
+            <div className="data-list">
+              {activityRows.map((change) => {
+                const described = describeChange(change, data.drinks);
+                return (
+                  <div className="data-row activity-row" key={change.seq}>
+                    <div className="data-row-main">
+                      <strong>{described.label}</strong>
+                      {described.detail && <span>{described.detail}</span>}
+                      <span className="activity-meta">
+                        {change.uname || "Team member"} · {formatWhen(change.created_at)}
+                      </span>
+                    </div>
+                    <Activity size={15} className="activity-icon" />
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
+
+      <Dialog open={returnTarget !== null} onOpenChange={(open) => !open && setReturnTarget(null)}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Return this sale?</DialogTitle>
+          </DialogHeader>
+          {returnTarget && (
+            <div className="data-list">
+              <div className="data-row">
+                <div className="data-row-main">
+                  <strong>
+                    {data.drinks.find((drink) => drink.id === returnTarget.drink)?.name ??
+                      returnTarget.drink}
+                  </strong>
+                  <span>
+                    {returnTarget.size} × {returnTarget.qty} · {formatWhen(returnTarget.t)}
+                  </span>
+                </div>
+                <strong className="sale-amount">{formatKes(Math.abs(returnTarget.price))}</strong>
+              </div>
+            </div>
+          )}
+          <p className="supporting-copy">
+            The sale is reversed in History and its stock goes back on the shelf. This cannot be
+            undone from here.
+          </p>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setReturnTarget(null)}>
+              Keep sale
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={busyId !== null}
+              onClick={() => void confirmReturn()}
+            >
+              <RotateCcw size={14} />
+              {busyId !== null ? "Returning…" : "Return & restore stock"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

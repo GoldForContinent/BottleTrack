@@ -1192,6 +1192,232 @@
       min-width: 600px;
     }
   }
+  /* History: Sales/Activity tabs, day groups with net totals, fixed
+     time | product | amount | payment | action columns. */
+  .history-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+  .history-tabs {
+    display: flex;
+    gap: 6px;
+  }
+  .sale-group {
+    margin-bottom: 18px;
+  }
+  .sale-day {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    border-bottom: 1px solid var(--ledger-line);
+    padding: 10px 4px 6px;
+  }
+  .sale-day span {
+    color: var(--muted-foreground);
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .sale-day strong {
+    font-family: var(--font-display);
+    font-size: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+  .sale-row {
+    display: grid;
+    grid-template-columns: 52px minmax(0, 1fr) 100px 84px 40px;
+    gap: 10px;
+    align-items: center;
+    padding: 11px 4px;
+  }
+  .sale-time {
+    color: var(--muted-foreground);
+    font-size: 12px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .sale-amount {
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .sale-amount.neg {
+    color: var(--destructive);
+  }
+  .sale-main {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+  .sale-main .sale-pay-inline {
+    display: none;
+    margin-top: 2px;
+  }
+  .sale-returned {
+    margin-left: 8px;
+    vertical-align: middle;
+  }
+  .sale-action {
+    display: flex;
+    justify-content: flex-end;
+  }
+  .activity-meta {
+    display: block;
+    margin-top: 4px;
+    color: var(--muted-foreground);
+    font-size: 12px;
+  }
+  .activity-icon {
+    flex: none;
+    color: var(--muted-foreground);
+  }
+
+  /* Stock: sticky head with sub-tabs + search/actions; aligned table
+     (Product | Price | Stock | actions) that collapses on phones. */
+  .stock-head {
+    position: sticky;
+    top: 56px;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    border-bottom: 1px solid var(--ledger-line);
+    background: var(--background);
+    padding: 8px 0 12px;
+    margin-bottom: 8px;
+  }
+  .stock-tabs {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+  }
+  .stock-tools {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .stock-search {
+    display: flex;
+    gap: 6px;
+  }
+  .stock-search > input {
+    min-width: 180px;
+  }
+  .stock-table {
+    display: grid;
+  }
+  .stock-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 110px 104px 148px;
+    gap: 12px;
+    align-items: center;
+    border-bottom: 1px solid color-mix(in oklab, var(--ledger-line) 55%, transparent);
+    padding: 12px 4px;
+  }
+  .stock-row:last-child {
+    border-bottom: 0;
+  }
+  .stock-row-head {
+    padding: 8px 4px;
+  }
+  .stock-row-head span {
+    color: var(--muted-foreground);
+    font-size: 11px;
+    font-weight: 750;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+  }
+  .stock-name strong {
+    display: block;
+    font-size: 14px;
+  }
+  .stock-name span {
+    display: block;
+    margin-top: 3px;
+    color: var(--muted-foreground);
+    font-size: 12px;
+  }
+  .stock-price {
+    text-align: right;
+    white-space: nowrap;
+    font-size: 14px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .stock-name span.stock-price-inline {
+    display: none;
+  }
+  .stock-side {
+    display: contents;
+  }
+  .stock-qty {
+    text-align: right;
+  }
+  .stock-qty strong {
+    display: block;
+    font-size: 15px;
+    font-variant-numeric: tabular-nums;
+  }
+  .stock-qty span {
+    display: block;
+    margin-top: 2px;
+    color: var(--muted-foreground);
+    font-size: 11px;
+  }
+  .stock-row-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  .stock-sheet .stock-sheet-body {
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .stock-sheet .section-block {
+    margin-top: 0;
+    padding-top: 0;
+  }
+  @media (max-width: 700px) {
+    .sale-row {
+      grid-template-columns: 44px minmax(0, 1fr) auto 36px;
+      gap: 8px;
+    }
+    .sale-pay {
+      display: none;
+    }
+    .sale-main .sale-pay-inline {
+      display: block;
+    }
+    .stock-row {
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 8px 12px;
+    }
+    .stock-row-head {
+      display: none;
+    }
+    .stock-price {
+      display: none;
+    }
+    .stock-name span.stock-price-inline {
+      display: inline;
+    }
+    .stock-side {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+  }
   /* 360px: keep the top bar to a single row — the Kaunta wordmark and chip
      labels drop out; bar name, shift time, sync icon and account stay. */
   @media (max-width: 480px) {
@@ -1299,43 +1525,5 @@
       animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
     }
-  }
-}
-
-/* Stock page quick actions: the section header stays pinned below the app
-   topbar so Add/Receive remain reachable through a long product list.
-   Unlayered on purpose — it must win over .section-head's margins. */
-.stock-actions {
-  position: sticky;
-  top: 56px;
-  z-index: 20;
-  background: var(--background);
-  margin-bottom: 0;
-  padding-bottom: 14px;
-}
-
-/* Keeps the opened panel clear of the topbar + sticky header. */
-.stock-panel-anchor {
-  scroll-margin-top: 124px;
-}
-
-.count-trigger svg {
-  transition: transform 160ms ease;
-}
-.count-trigger[data-state="open"] svg {
-  transform: rotate(180deg);
-}
-
-@media (max-width: 700px) {
-  .stock-actions {
-    top: 56px;
-  }
-}
-
-/* Unlayered so it beats the Button utility classes: the sheet close
-   button only exists below 1100px, where the panel is a bottom sheet. */
-@media (min-width: 1100px) {
-  .round-close {
-    display: none;
   }
 }

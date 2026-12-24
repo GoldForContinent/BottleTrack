@@ -1395,6 +1395,8 @@ function CounterView({
   const ownerCashTakeFn = useServerFn(recordOwnerCashTake);
   const [drinkId, setDrinkId] = useState(data.drinks[0]?.id ?? "");
   const [portion, setPortion] = useState("full");
+  // 0 means "the field is empty while typing" — the input clamps to 1–100
+  // on change and restores 1 on blur, so the default is never stuck.
   const [quantity, setQuantity] = useState(1);
   const [filter, setFilter] = useState("");
   // Owner cash take: money out of the drawer, recorded at the counter.
@@ -1464,7 +1466,7 @@ function CounterView({
 
   function addToRound() {
     if (!chosen || !selectedPortion) return;
-    addLine(chosen, selectedPortion, quantity);
+    addLine(chosen, selectedPortion, Math.max(1, quantity));
     setQuantity(1);
   }
 
@@ -1595,10 +1597,21 @@ function CounterView({
                       type="number"
                       min={1}
                       max={100}
-                      value={quantity}
-                      onChange={(event) =>
-                        setQuantity(Math.min(100, Math.max(1, Number(event.target.value) || 1)))
-                      }
+                      value={quantity === 0 ? "" : quantity}
+                      onChange={(event) => {
+                        const raw = event.target.value;
+                        // Clamping to 1 on every keystroke re-inserted the
+                        // default the instant the field was cleared — allow
+                        // empty here and clamp on blur / add instead.
+                        if (raw === "") {
+                          setQuantity(0);
+                          return;
+                        }
+                        setQuantity(Math.min(100, Math.max(1, Number(raw) || 1)));
+                      }}
+                      onBlur={() => {
+                        if (quantity === 0) setQuantity(1);
+                      }}
                     />
                   </Field>
                   <div className="wide button-row">

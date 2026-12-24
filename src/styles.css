@@ -731,6 +731,25 @@
     flex: 1;
     min-width: 0;
   }
+  .counter-tabs-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .counter-tabs-row .counter-tabs {
+    flex: 1;
+    min-width: 0;
+  }
+  .counter-drawer-button {
+    flex: none;
+  }
+  /* The round head carries the Drawer only where the round is a visible
+     side column (≥1100px); below that it is a closed bottom sheet. */
+  @media (min-width: 1100px) {
+    .counter-drawer-button {
+      display: none;
+    }
+  }
   .counter-tabs {
     display: flex;
     gap: 6px;
@@ -1556,5 +1575,25 @@
       animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
     }
+  }
+}
+
+/* Unlayered on purpose — these must beat the Button utility classes
+   (utilities out-rank @layer components regardless of specificity). */
+
+/* The round sheet's close X only exists below 1100px, where the panel
+   becomes a bottom sheet; on desktop it would be a dead no-op button. */
+@media (min-width: 1100px) {
+  .round-close {
+    display: none;
+  }
+}
+
+/* Owner Drawer entry lives in the counter toolbar on phones (the round
+   sheet is unreachable while the round is empty) and in the round head
+   on desktop/tablet — never both at once. */
+@media (min-width: 1100px) {
+  .counter-drawer-button {
+    display: none;
   }
 }

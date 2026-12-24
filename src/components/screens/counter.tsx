@@ -504,22 +504,42 @@ export function CounterView({
                 </Button>
               )}
             </div>
-            <div className="counter-tabs" role="tablist" aria-label="Product categories">
-              {catalogTabs.map((item) => (
-                <button
-                  key={item.id}
+            <div className="counter-tabs-row">
+              <div className="counter-tabs" role="tablist" aria-label="Product categories">
+                {catalogTabs.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === item.id && query === ""}
+                    className={`counter-tab${tab === item.id && query === "" ? " active" : ""}`}
+                    onClick={() => {
+                      setTab(item.id);
+                      setFilter("");
+                    }}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+              {/* Phone: the round sheet is unreachable while the round is
+                  empty, so owners need the Drawer right here in the toolbar.
+                  Hidden ≥701px where the round head already carries it. */}
+              {role === "owner" && (
+                <Button
                   type="button"
-                  role="tab"
-                  aria-selected={tab === item.id && query === ""}
-                  className={`counter-tab${tab === item.id && query === "" ? " active" : ""}`}
+                  variant="outline"
+                  size="sm"
+                  className="counter-drawer-button"
                   onClick={() => {
-                    setTab(item.id);
-                    setFilter("");
+                    setCashTakeOpen(true);
+                    setCashTakeMsg(null);
                   }}
                 >
-                  {item.label}
-                </button>
-              ))}
+                  <CircleDollarSign size={14} />
+                  Drawer
+                </Button>
+              )}
             </div>
           </div>
 

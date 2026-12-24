@@ -98,6 +98,7 @@ import {
   getSubscriptionStatus,
   normalizeKenyanPhone,
   portionOptions,
+  portionPour,
   stockUnits,
 } from "@/lib/kaunta.rules";
 import {
@@ -1411,9 +1412,46 @@ function CounterView({
   const chosen = data.drinks.find((drink) => drink.id === drinkId) ?? data.drinks[0];
   const options = chosen ? portionOptions(chosen) : [];
   const selectedPortion = options.find((option) => option.value === portion) ?? options[0];
-  const filtered = data.drinks.filter((drink) =>
-    drink.name.toLowerCase().includes(filter.toLowerCase()),
-  );
+  const query = filter.trim().toLowerCase();
+  const matches = data.drinks.filter((drink) => drink.name.toLowerCase().includes(query));
+  // Chips cap at 8 so a large menu never clutters the page: while searching
+  // they show matches; otherwise the most recently sold products come first,
+  // so the default row surfaces what actually moves.
+  const chipSource = (() => {
+    if (query) return matches;
+    const byId = new Map(data.drinks.map((drink) => [drink.id, drink]));
+    const seen = new Set<string>();
+    const ordered: Drink[] = [];
+    for (const sale of data.recentSales) {
+      if (sale.price <= 0 || sale.drink.startsWith("_")) continue;
+      const drink = byId.get(sale.drink);
+      if (!drink || seen.has(drink.id)) continue;
+      seen.add(drink.id);
+      ordered.push(drink);
+    }
+    for (const drink of data.drinks) {
+      if (!seen.has(drink.id)) {
+        seen.add(drink.id);
+        ordered.push(drink);
+      }
+    }
+    return ordered;
+  })();
+  const chipShown = chipSource.slice(0, 8);
+  const chipHint = query
+    ? matches.length > 8
+      ? `Showing 8 of ${matches.length} matches — keep typing to narrow`
+      : ""
+    : data.drinks.length > chipShown.length
+      ? `Showing ${chipShown.length} of ${data.drinks.length} products — search to narrow`
+      : "";
+  // Server pour_units_of mirror: refuse to add what the shelf can't cover
+  // (record_sale raises "Not enough stock" — better to stop at the counter).
+  const pourNeeded =
+    chosen && selectedPortion
+      ? portionPour(chosen, selectedPortion.value, Math.max(1, quantity))
+      : 0;
+  const insufficient = pourNeeded > 0 && !!chosen && chosen.stock_ml + 0.5 < pourNeeded;
   const favorites = useMemo(() => {
     const start = new Date();
     start.setHours(0, 0, 0, 0);
@@ -1465,7 +1503,7 @@ function CounterView({
   }
 
   function addToRound() {
-    if (!chosen || !selectedPortion) return;
+    if (!chosen || !selectedPortion || insufficient) return;
     addLine(chosen, selectedPortion, Math.max(1, quantity));
     setQuantity(1);
   }
@@ -1540,42 +1578,69 @@ function CounterView({
                     const drinkOptions = portionOptions(drink);
                     const standard =
                       drinkOptions.find((option) => option.value === "full") ?? drinkOptions[0];
+                    const out = stockUnits(drink) <= 0;
                     return standard ? (
                       <Button
                         key={drink.id}
                         className="favorite-sale-button flex-col items-start justify-center h-auto min-h-16 gap-1"
                         variant="outline"
+                        disabled={out}
+                        title={out ? "Out of stock" : undefined}
                         onClick={() => addLine(drink, standard, 1)}
                       >
                         <span>{drink.name}</span>
-                        <strong>{formatKes(standard.price)}</strong>
+                        <strong>{out ? "Out" : formatKes(standard.price)}</strong>
                       </Button>
                     ) : null;
                   })}
                 </div>
               )}
               <Field label="Find product">
-                <Input
-                  value={filter}
-                  onChange={(event) => setFilter(event.target.value)}
-                  placeholder="Search the menu"
-                />
+                <div className="flex items-center gap-2">
+                  <Input
+                    className="flex-1"
+                    value={filter}
+                    onChange={(event) => setFilter(event.target.value)}
+                    placeholder="Search the menu"
+                  />
+                  {filter !== "" && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      aria-label="Clear search"
+                      onClick={() => setFilter("")}
+                    >
+                      <X size={14} />
+                    </Button>
+                  )}
+                </div>
               </Field>
               <div className="button-row my-3">
-                {filtered.slice(0, 8).map((drink) => (
-                  <Button
-                    key={drink.id}
-                    size="sm"
-                    variant={chosen?.id === drink.id ? "secondary" : "outline"}
-                    onClick={() => {
-                      setDrinkId(drink.id);
-                      setPortion(portionOptions(drink)[0]?.value ?? "full");
-                    }}
-                  >
-                    {drink.name}
-                  </Button>
-                ))}
+                {chipShown.map((drink) => {
+                  const out = stockUnits(drink) <= 0;
+                  return (
+                    <Button
+                      key={drink.id}
+                      size="sm"
+                      variant={chosen?.id === drink.id ? "secondary" : "outline"}
+                      disabled={out}
+                      title={out ? "Out of stock" : undefined}
+                      onClick={() => {
+                        setDrinkId(drink.id);
+                        setPortion(portionOptions(drink)[0]?.value ?? "full");
+                      }}
+                    >
+                      {drink.name}
+                      {out ? " · out" : ""}
+                    </Button>
+                  );
+                })}
               </div>
+              {query !== "" && matches.length === 0 && (
+                <p className="field-help">No product named “{filter.trim()}” — add it in Stock.</p>
+              )}
+              {chipHint !== "" && <p className="field-help">{chipHint}</p>}
               {chosen && (
                 <div className="form-grid">
                   <Field label="Portion">
@@ -1615,14 +1680,28 @@ function CounterView({
                     />
                   </Field>
                   <div className="wide button-row">
-                    <Button type="button" onClick={addToRound} disabled={!selectedPortion}>
+                    <Button
+                      type="button"
+                      onClick={addToRound}
+                      disabled={!selectedPortion || insufficient}
+                    >
                       <Plus size={15} />
                       Add to round
                     </Button>
                     <span className="field-help">
-                      Stock on hand:{" "}
-                      {stockUnits(chosen).toLocaleString("en-KE", { maximumFractionDigits: 1 })}{" "}
-                      {chosen.keg ? "ml" : chosen.unit || "units"}
+                      {insufficient ? (
+                        <span style={{ color: "var(--destructive)" }}>
+                          Not enough stock — only{" "}
+                          {stockUnits(chosen).toLocaleString("en-KE", { maximumFractionDigits: 1 })}{" "}
+                          {chosen.keg ? "ml" : chosen.unit || "units"} on hand
+                        </span>
+                      ) : (
+                        <>
+                          Stock on hand:{" "}
+                          {stockUnits(chosen).toLocaleString("en-KE", { maximumFractionDigits: 1 })}{" "}
+                          {chosen.keg ? "ml" : chosen.unit || "units"}
+                        </>
+                      )}
                     </span>
                   </div>
                 </div>

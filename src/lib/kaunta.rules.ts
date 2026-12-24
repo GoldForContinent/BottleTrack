@@ -69,3 +69,32 @@ export function portionOptions(drink: DrinkRow): { value: string; label: string;
     options.push({ value: "shot", label: "Shot", price: drink.shot_price });
   return options.filter((option) => option.price > 0);
 }
+
+/**
+ * Client mirror of SQL `pour_units_of`: how much stock one portion consumes.
+ * Bottles and kegs are in ml; goods store their unit count in stock_ml the
+ * same way the server reads it. Returns 0 for an invalid portion — callers
+ * must treat that as "cannot sell", matching record_sale's guard.
+ */
+export function portionPour(drink: DrinkRow, size: string, qty: number): number {
+  const q = Math.max(1, qty);
+  const round3 = (value: number) => Math.round(value * 1000) / 1000;
+  if (drink.keg === 1) {
+    const match = /^cup(\d+)$/.exec(size);
+    if (!match) return 0;
+    const entry = Array.isArray(drink.cups) ? drink.cups[Number(match[1])] : undefined;
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return 0;
+    const ml = entry["ml"];
+    return typeof ml === "number" ? round3(ml * q) : 0;
+  }
+  if (drink.goods === 1) {
+    if (size === "unit") return round3(drink.size * q);
+    if (size === "sub") return round3((drink.shot_ml ?? 0) * q);
+    return 0;
+  }
+  if (size === "full") return round3(drink.size * q);
+  if (size === "half" && drink.divisible === 1) return round3(drink.size * 0.5 * q);
+  if (size === "quarter" && drink.divisible === 1) return round3(drink.size * 0.25 * q);
+  if (size === "shot" && (drink.shot_ml ?? 0) > 0) return round3(drink.shot_ml * q);
+  return 0;
+}

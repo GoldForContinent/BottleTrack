@@ -7,6 +7,7 @@ import {
   getSubscriptionStatus,
   normalizeKenyanPhone,
   portionOptions,
+  portionPour,
   stockUnits,
 } from "@/lib/kaunta.rules";
 import type { Tables } from "@/integrations/supabase/types";
@@ -157,5 +158,24 @@ describe("Kaunta offline sales", () => {
       batch[1],
       sale("added-while-waiting"),
     ]);
+  });
+});
+
+describe("portionPour", () => {
+  it("mirrors the server pour for bottle portions", () => {
+    expect(portionPour(drink(), "full", 2)).toBe(1500);
+    expect(portionPour(drink({ divisible: 1 }), "half", 1)).toBe(375);
+    expect(portionPour(drink({ divisible: 1 }), "quarter", 1)).toBe(187.5);
+    expect(portionPour(drink({ shot_ml: 50 }), "shot", 3)).toBe(150);
+    expect(portionPour(drink(), "martini", 1)).toBe(0);
+  });
+
+  it("mirrors keg cups and goods units, and rejects bad portions", () => {
+    const keg = drink({ keg: 1, cups: [{ label: "Tall", price: 500, ml: 300 }] });
+    expect(portionPour(keg, "cup0", 2)).toBe(600);
+    expect(portionPour(drink({ keg: 1, cups: [] }), "cup0", 1)).toBe(0);
+    expect(portionPour(drink({ goods: 1, size: 1 }), "unit", 3)).toBe(3);
+    expect(portionPour(drink({ goods: 1, size: 1, shot_ml: 100 }), "sub", 2)).toBe(200);
+    expect(portionPour(drink(), "cup0", 1)).toBe(0);
   });
 });

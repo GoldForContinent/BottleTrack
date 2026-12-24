@@ -17,6 +17,7 @@ function drink(overrides: Partial<DrinkRow> = {}): DrinkRow {
   return {
     id: "d1",
     bar_id: "b1",
+    cost: 0,
     name: "Tusker",
     size: 750,
     full_price: 1000,

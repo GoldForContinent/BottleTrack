@@ -2352,6 +2352,7 @@ type ProductValues = {
   quarterPrice: number;
   shotMl: number;
   shotPrice: number;
+  cost: number;
   initialStock: number;
   barrels: number;
   unit: string;
@@ -2420,6 +2421,7 @@ function ProductForm({
   const [quarterPrice, setQuarterPrice] = useState(drink ? String(drink.quarter_price) : "");
   const [shotMl, setShotMl] = useState(drink ? String(drink.shot_ml) : "");
   const [shotPrice, setShotPrice] = useState(drink ? String(drink.shot_price) : "");
+  const [cost, setCost] = useState(drink ? String(drink.cost ?? 0) : "");
   const [initialStock, setInitialStock] = useState(
     drink
       ? String(
@@ -2469,6 +2471,7 @@ function ProductForm({
           // zero-price cup row (the schema validates every cup's price).
           cups: type === "keg" ? cups : [],
           divisible: type === "bottle" ? divisible : false,
+          cost: Number(cost),
           updateStock,
         });
       }}
@@ -2543,6 +2546,20 @@ function ProductForm({
             value={initialStock}
             onChange={(event) => setInitialStock(event.target.value)}
           />
+        </Field>
+        <Field label="Buying price · KES">
+          <Input
+            type="number"
+            min="0"
+            step="1"
+            value={cost}
+            onFocus={(event) => event.currentTarget.select()}
+            onChange={(event) => setCost(event.target.value)}
+          />
+          <span className="text-small text-muted">
+            What you pay per {type === "keg" ? "barrel" : type === "goods" ? "unit" : "bottle"} —
+            used for profit
+          </span>
         </Field>
         {type === "keg" && (
           <Field label="Sealed barrels in reserve">
@@ -2821,6 +2838,29 @@ function DebtsView({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
       </section>
     </div>
   );
+}
+
+// Profit over a set of sale rows: revenue nets returns and excludes owner
+// takes; cost uses the per-sale snapshot (never rewritten by later price
+// changes) — returns store a negative pour_ml, so their cost reverses with
+// the stock that came back. Rows without a stamped cost are excluded and
+// counted — a missing buying price must never inflate the margin.
+function summarizeSales(rows: Sale[]) {
+  let revenue = 0;
+  let cost = 0;
+  let uncosted = 0;
+  for (const sale of rows) {
+    if (sale.drink.startsWith("_")) continue;
+    const cpu = sale.cost_per_unit ?? 0;
+    const pour = sale.pour_ml ?? 0;
+    if (cpu <= 0 || pour === 0) {
+      if (sale.price > 0 && sale.pay !== "owner") uncosted += 1;
+      continue;
+    }
+    if (sale.pay !== "owner") revenue += sale.price;
+    cost += Math.round(pour * cpu);
+  }
+  return { revenue, cost, profit: revenue - cost, uncosted };
 }
 
 type ChangeRow = Dashboard["changes"][number];
@@ -3359,6 +3399,20 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
   const reportOwnerTakes = reportRows
     .filter((sale) => sale.pay === "owner" && sale.price > 0)
     .reduce((sum, sale) => sum + sale.price, 0);
+  const reportProfit = summarizeSales(reportRows);
+  // Profit today comes from the day's own rows; the coverage note refuses
+  // to show a confident number while buying prices are missing.
+  const todayProfit = summarizeSales(
+    data.recentSales.filter((sale) => sale.t >= todayStart.getTime()),
+  );
+  const todayProfitValue =
+    todayProfit.revenue === 0 && todayProfit.cost === 0 && todayProfit.uncosted > 0
+      ? "—"
+      : formatKes(todayProfit.profit);
+  const todayProfitNote =
+    todayProfit.uncosted > 0
+      ? `${todayProfit.uncosted} sale${todayProfit.uncosted === 1 ? "" : "s"} missing buying price`
+      : "Revenue after stock cost";
   const reportRestocks = data.restocks.filter(
     (item) => item.t >= reportFrom && item.t <= reportUntil,
   ).length;
@@ -3439,7 +3493,7 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
       )}
       {activeSection === "today" && (
         <section className="owner-pane">
-          <div className="metric-grid metrics-three section-first">
+          <div className="metric-grid section-first">
             <Metric
               label="Open shifts"
               value={String(data.shifts.filter((shift) => shift.close_at === null).length)}
@@ -3462,6 +3516,7 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
               )}
               note="Today"
             />
+            <Metric label="Profit today" value={todayProfitValue} note={todayProfitNote} />
           </div>
           <div className="content-columns">
             <section className="section-block section-first">
@@ -3933,6 +3988,20 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
                     value={String(reportRows.filter((sale) => sale.price > 0).length)}
                     note="Selected range"
                   />
+                  <Metric
+                    label="Stock cost"
+                    value={formatKes(reportProfit.cost)}
+                    note="Cost of what sold"
+                  />
+                  <Metric
+                    label="Profit"
+                    value={formatKes(reportProfit.profit)}
+                    note={
+                      reportProfit.uncosted > 0
+                        ? `${reportProfit.uncosted} sale${reportProfit.uncosted === 1 ? "" : "s"} missing buying price`
+                        : "Revenue after stock cost"
+                    }
+                  />
                 </div>
               )}
               {reportRows.length > 0 && (
@@ -3944,7 +4013,8 @@ function OwnerDesk({ data, onRefresh }: { data: Dashboard; onRefresh: () => Prom
                     sales, {formatKes(reportTotals.cash + reportTotals.mpesa)} collected,{" "}
                     {formatKes(reportTotals.deni)} added to customer debt, {reportReturns} returns,{" "}
                     {reportRestocks} restocks, {reportWaste} stock losses, {reportCounts} shelf
-                    counts, and {formatKes(reportOwnerTakes)} in owner takes.
+                    counts, {formatKes(reportOwnerTakes)} in owner takes, and{" "}
+                    {formatKes(reportProfit.profit)} profit after stock cost.
                   </span>
                 </div>
               )}

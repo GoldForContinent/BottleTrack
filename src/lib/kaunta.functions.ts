@@ -283,6 +283,9 @@ const productSchema = z.object({
   quarterPrice: z.number().int().min(0).max(1000000),
   shotMl: z.number().min(0).max(100000),
   shotPrice: z.number().int().min(0).max(1000000),
+  // Buying price per container (bottle / barrel / unit) — the cost basis
+  // every sale's cost_per_unit snapshot is derived from.
+  cost: z.number().int().min(0).max(1000000),
   initialStock: z.number().min(0).max(1000000),
   barrels: z.number().int().min(0).max(100000),
   unit: z.string().max(24),
@@ -326,6 +329,7 @@ export const saveDrink = createServerFn({ method: "POST" })
     const applyStock = !data.id || data.updateStock === true;
     const row = {
       name: data.name,
+      cost: data.cost,
       size: data.size,
       full_price: data.fullPrice,
       half_price: data.halfPrice,

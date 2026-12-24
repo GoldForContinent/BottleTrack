@@ -186,6 +186,7 @@ export type Database = {
           bar_id: string
           barrel_ml: number
           barrels: number
+          cost: number
           cups: Json
           divisible: number
           full_price: number
@@ -208,6 +209,7 @@ export type Database = {
           bar_id: string
           barrel_ml?: number
           barrels?: number
+          cost?: number
           cups?: Json
           divisible?: number
           full_price?: number
@@ -230,6 +232,7 @@ export type Database = {
           bar_id?: string
           barrel_ml?: number
           barrels?: number
+          cost?: number
           cups?: Json
           divisible?: number
           full_price?: number
@@ -455,10 +458,12 @@ export type Database = {
       sales: {
         Row: {
           bar_id: string
+          cost_per_unit: number | null
           drink: string
           id: number
           note: string
           pay: string
+          pour_ml: number | null
           price: number
           qty: number
           reverses_id: number | null
@@ -471,10 +476,12 @@ export type Database = {
         }
         Insert: {
           bar_id: string
+          cost_per_unit?: number | null
           drink: string
           id?: number
           note?: string
           pay: string
+          pour_ml?: number | null
           price: number
           qty?: number
           reverses_id?: number | null
@@ -487,10 +494,12 @@ export type Database = {
         }
         Update: {
           bar_id?: string
+          cost_per_unit?: number | null
           drink?: string
           id?: number
           note?: string
           pay?: string
+          pour_ml?: number | null
           price?: number
           qty?: number
           reverses_id?: number | null

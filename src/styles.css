@@ -540,9 +540,9 @@
   }
   .metric-value {
     margin-top: 9px;
-    overflow-wrap: anywhere;
+    white-space: nowrap;
     font-family: var(--font-display);
-    font-size: 27px;
+    font-size: clamp(20px, 2vw, 27px);
     font-weight: 700;
     font-variant-numeric: tabular-nums;
   }
@@ -1417,6 +1417,37 @@
       align-items: center;
       gap: 10px;
     }
+  }
+  /* Debts: the whole row is a button — tap opens the balance sheet. */
+  .debts-head-actions {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+  .debt-row {
+    width: 100%;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    background: none;
+    border: 0;
+    cursor: pointer;
+  }
+  .debt-row:hover {
+    background: color-mix(in oklab, var(--ledger-line) 45%, transparent);
+  }
+  .debt-row:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+  .debt-row .data-row-side {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .debt-chevron {
+    flex: none;
+    color: var(--muted-foreground);
   }
   /* 360px: keep the top bar to a single row — the Kaunta wordmark and chip
      labels drop out; bar name, shift time, sync icon and account stay. */

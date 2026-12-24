@@ -746,9 +746,10 @@ function AppPage() {
           )}
 
           {activeTab === "overview" && (
-            <div className="metric-grid metrics-three section-first">
+            // One compact strip: cash / M-Pesa / debt / shift — four across on
+            // desktop, 2×2 on phones, amounts never wrap.
+            <div className="metric-grid section-first">
               <Metric
-                className="metric-hero"
                 label="Cash today"
                 value={formatKes(collectedCash)}
                 note={`${salesToday.filter((sale) => sale.pay === "cash" && sale.price > 0).length} sales`}
@@ -762,6 +763,19 @@ function AppPage() {
                 label="Debt outstanding"
                 value={formatKes(debtOutstanding)}
                 note={`${data.debts.filter((debt) => debt.amount > 0).length} customers`}
+              />
+              <Metric
+                label="Shift"
+                value={currentShift ? "Open" : "Closed"}
+                note={
+                  currentShift
+                    ? `since ${new Date(currentShift.open_at).toLocaleTimeString("en-KE", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                        hour12: false,
+                      })}`
+                    : "start one from the top chip"
+                }
               />
             </div>
           )}

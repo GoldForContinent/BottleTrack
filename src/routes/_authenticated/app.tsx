@@ -14,11 +14,14 @@ import {
   CreditCard,
   History,
   LayoutDashboard,
+  ChevronDown,
+  Clock,
   LogOut,
   Minus,
   Plus,
   RefreshCw,
   ShieldCheck,
+  Moon,
   Sun,
   Wifi,
 } from "lucide-react";
@@ -31,6 +34,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -150,7 +161,9 @@ function AppPage() {
   const recordSaleFn = useServerFn(recordSale);
   const setShiftFn = useServerFn(setShift);
   const shiftExpectedFn = useServerFn(shiftExpected);
-  const [activeTab, setActiveTab] = useState<Tab>(search.tab ?? "overview");
+  const [activeTab, setActiveTab] = useState<Tab>(
+    search.tab ?? (data.role === "staff" ? "counter" : "overview"),
+  );
   const [online, setOnline] = useState(true);
   const [pendingSales, setPendingSales] = useState<PendingSale[]>([]);
   const [round, setRound] = useState<RoundLine[]>([]);
@@ -158,6 +171,7 @@ function AppPage() {
   const [payment, setPayment] = useState<PaymentType>("cash");
   const [customer, setCustomer] = useState("");
   const [closeShiftOpen, setCloseShiftOpen] = useState(false);
+  const [startShiftOpen, setStartShiftOpen] = useState(false);
   // Optional change money placed in the drawer when the shift opens —
   // recorded once at open so it cannot be edited later at close.
   const [openFloat, setOpenFloat] = useState("");
@@ -448,6 +462,12 @@ function AppPage() {
       )
     : "suspended";
   const visibleTabs = role === "owner" ? tabItems : tabItems.filter((item) => item.id !== "owner");
+  const initials = (data.profile.full_name || data.user.email || "Kaunta")
+    .split(/\s+/)
+    .map((word) => word[0] ?? "")
+    .slice(0, 2)
+    .join("")
+    .toUpperCase();
   const currentShift = data.shifts.find(
     (shift) => shift.user_id === data.user.id && shift.close_at === null,
   );
@@ -468,7 +488,6 @@ function AppPage() {
     0,
   );
   const debtOutstanding = data.debts.reduce((sum, debt) => sum + debt.amount, 0);
-  const roundItems = round.reduce((sum, line) => sum + line.quantity, 0);
   const roundTotal = round.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
   const navTo = (tab: Tab) => setActiveTab(tab);
 
@@ -487,6 +506,43 @@ function AppPage() {
         )}
       </p>
     );
+  }
+
+  function beginCloseShift() {
+    const opening = !closeShiftOpen;
+    setCloseShiftOpen(opening);
+    if (opening && currentShift) {
+      // Pre-fill the counted fields with what the system expects — the
+      // operator corrects to the physical count.
+      setExpectedSettled(false);
+      setNoteShown(false);
+      const shiftId = currentShift.id;
+      void shiftExpectedFn({ data: { shiftId } })
+        .then((expected) => {
+          setCloseExpected({
+            cash: expected.expected_cash,
+            mpesa: expected.expected_mpesa,
+            deni: expected.expected_deni,
+            till: expected.till_restocks,
+            owner: expected.owner_cash,
+          });
+          setCloseCash(String(expected.expected_cash));
+          setCloseMpesa(String(expected.expected_mpesa));
+          setCloseDebt(String(expected.expected_deni));
+          setVarianceNote("");
+          setExpectedSettled(true);
+        })
+        .catch(() => {
+          // Lookup failed — manual entry still works, and the
+          // explanation field stays available because the
+          // server may still require it.
+          setCloseExpected(null);
+          setCloseCash("");
+          setCloseMpesa("");
+          setCloseDebt("");
+          setExpectedSettled(true);
+        });
+    }
   }
 
   async function submitShiftClose(event: FormEvent<HTMLFormElement>) {
@@ -543,6 +599,7 @@ function AppPage() {
         },
       });
       setOpenFloat("");
+      setStartShiftOpen(false);
       await refresh();
       setNotice(
         floatAmount > 0 ? `Shift opened with a KES ${floatAmount} float.` : "Shift opened.",
@@ -555,55 +612,91 @@ function AppPage() {
   }
 
   return (
-    <div
-      className={`app-frame${activeTab === "counter" && round.length > 0 ? " has-round-dock" : ""}`}
-    >
+    <div className="app-frame">
       <header className="app-topbar">
         <div className="brand-lockup">
           <span className="brand-stamp">
-            <Beer size={20} />
+            <Beer size={16} />
           </span>
-          <span>
-            <span className="brand-name">Kaunta</span>
-            <span className="brand-caption">{data.bar.name}</span>
+          <span className="brand-name">Kaunta</span>
+          <span className="topbar-bar" title={data.bar.name}>
+            {data.bar.name}
           </span>
         </div>
-        <div className="button-row">
-          <span className={`status-chip${online ? " online" : " warn"}`}>
+        <div className="topbar-meta">
+          <button
+            type="button"
+            className={`shift-chip${currentShift ? "" : " closed"}`}
+            onClick={() => (currentShift ? beginCloseShift() : setStartShiftOpen(true))}
+            title={currentShift ? "End shift" : "Start shift"}
+          >
+            <Clock size={14} />
+            <span className="shift-chip-label">Shift</span>
+            <strong>
+              {currentShift
+                ? new Date(currentShift.open_at ?? Date.now()).toLocaleTimeString("en-KE", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    hour12: false,
+                  })
+                : "Closed"}
+            </strong>
+            <ChevronDown size={14} />
+          </button>
+          <span
+            className={`status-chip${online ? " online" : " warn"}`}
+            title={
+              pendingSales.length > 0 ? `${pendingSales.length} sales waiting to sync` : undefined
+            }
+          >
             {online ? <Wifi size={13} /> : <CloudOff size={13} />}
-            {online ? "Online" : "Offline"}
-            {pendingSales.length > 0 ? ` · ${pendingSales.length} queued` : ""}
+            <span className="sync-text">
+              {online ? "Online" : "Offline"}
+              {pendingSales.length > 0 ? ` · ${pendingSales.length} queued` : ""}
+            </span>
           </span>
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={lightMode ? "Switch to dark theme" : "Switch to light theme"}
-            title={lightMode ? "Switch to dark theme" : "Switch to light theme"}
-            onClick={() => setLightMode((current) => !current)}
-          >
-            <Sun size={16} />
-          </Button>
-          {role === "owner" && (
-            <Button variant="outline" size="sm" onClick={() => navTo("owner")}>
-              <ShieldCheck size={14} />
-              Owner desk
-            </Button>
-          )}
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Sign out"
-            title="Sign out"
-            onClick={logout}
-          >
-            <LogOut size={16} />
-          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" className="account-trigger" aria-label="Account menu">
+                <span className="avatar-initials">{initials}</span>
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="min-w-56">
+              <DropdownMenuLabel className="font-normal">
+                <span className="block truncate text-sm font-medium">
+                  {data.profile.full_name || data.user.email}
+                </span>
+                <span className="block text-xs text-muted-foreground">
+                  {role === "owner" ? "Bar owner" : "Staff member"}
+                </span>
+              </DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => setLightMode((current) => !current)}>
+                {lightMode ? <Moon size={16} /> : <Sun size={16} />}
+                {lightMode ? "Dark theme" : "Light theme"}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => void refresh()}>
+                <RefreshCw size={16} />
+                Refresh ledger
+              </DropdownMenuItem>
+              {role === "owner" && (
+                <DropdownMenuItem onClick={() => navTo("owner")}>
+                  <ShieldCheck size={16} />
+                  Owner desk
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={logout}>
+                <LogOut size={16} />
+                Sign out
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </header>
 
       <div className="app-workspace">
         <aside className="app-rail" aria-label="Main navigation">
-          <p className="app-rail-title">Bar ledger</p>
           {visibleTabs.map((item) => {
             const Icon = item.icon;
             return (
@@ -618,11 +711,6 @@ function AppPage() {
               </Button>
             );
           })}
-          <div className="section-block">
-            <p className="metric-label">Signed in as</p>
-            <p className="supporting-copy mt-2">{data.profile.full_name || data.user.email}</p>
-            <p className="metric-note">{role === "owner" ? "Bar owner" : "Staff member"}</p>
-          </div>
         </aside>
 
         <main className="app-main">
@@ -651,8 +739,12 @@ function AppPage() {
             </div>
           )}
 
-          {/* Day stats live on the Overview only — repeating them above every
-              tab buries the actual page content, especially on phones. */}
+          {activeTab !== "counter" && (
+            <div className="page-heading">
+              <h1>{tabItems.find((item) => item.id === activeTab)?.label ?? "Overview"}</h1>
+            </div>
+          )}
+
           {activeTab === "overview" && (
             <div className="metric-grid metrics-three section-first">
               <Metric
@@ -674,93 +766,6 @@ function AppPage() {
             </div>
           )}
 
-          <div className="page-heading">
-            <div>
-              <p className="eyebrow">{data.bar.name}</p>
-              <h1>{tabItems.find((item) => item.id === activeTab)?.label ?? "Overview"}</h1>
-              <p>
-                {new Date().toLocaleDateString("en-KE", {
-                  weekday: "long",
-                  day: "numeric",
-                  month: "long",
-                })}
-              </p>
-            </div>
-            <div className="button-row">
-              {currentShift ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    const opening = !closeShiftOpen;
-                    setCloseShiftOpen(opening);
-                    if (opening && currentShift) {
-                      // Pre-fill the counted fields with what the system
-                      // expects — the operator corrects to the physical count.
-                      setExpectedSettled(false);
-                      setNoteShown(false);
-                      const shiftId = currentShift.id;
-                      void shiftExpectedFn({ data: { shiftId } })
-                        .then((expected) => {
-                          setCloseExpected({
-                            cash: expected.expected_cash,
-                            mpesa: expected.expected_mpesa,
-                            deni: expected.expected_deni,
-                            till: expected.till_restocks,
-                            owner: expected.owner_cash,
-                          });
-                          setCloseCash(String(expected.expected_cash));
-                          setCloseMpesa(String(expected.expected_mpesa));
-                          setCloseDebt(String(expected.expected_deni));
-                          setVarianceNote("");
-                          setExpectedSettled(true);
-                        })
-                        .catch(() => {
-                          // Lookup failed — manual entry still works, and the
-                          // explanation field stays available because the
-                          // server may still require it.
-                          setCloseExpected(null);
-                          setCloseCash("");
-                          setCloseMpesa("");
-                          setCloseDebt("");
-                          setExpectedSettled(true);
-                        });
-                    }
-                  }}
-                >
-                  <Minus size={14} />
-                  End shift
-                </Button>
-              ) : (
-                <>
-                  <Input
-                    type="number"
-                    min="0"
-                    inputMode="numeric"
-                    className="w-24"
-                    placeholder="Float KES"
-                    aria-label="Opening float in KES"
-                    value={openFloat}
-                    onFocus={(event) => event.currentTarget.select()}
-                    onChange={(event) => setOpenFloat(event.target.value)}
-                  />
-                  <Button variant="outline" size="sm" onClick={openShift} disabled={busy}>
-                    <Plus size={14} />
-                    Start shift
-                  </Button>
-                </>
-              )}
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void refresh()}
-                title="Refresh ledger"
-              >
-                <RefreshCw size={14} />
-                Refresh
-              </Button>
-            </div>
-          </div>
           {!currentShift && previousHandover && (
             <div className="banner-line mt-3">
               <History size={15} />
@@ -780,74 +785,122 @@ function AppPage() {
               </span>
             </div>
           )}
-          {closeShiftOpen && currentShift && (
-            <form className="form-grid section-block" onSubmit={submitShiftClose}>
-              <p className="supporting-copy wide">
-                {closeExpected
-                  ? "Pre-filled from the system's sales — correct each figure to what you physically count."
-                  : "Enter the till totals counted at handover."}
-              </p>
-              <Field label="Cash · KES">
-                <Input
-                  type="number"
-                  min="0"
-                  inputMode="numeric"
-                  value={closeCash}
-                  onFocus={(event) => event.currentTarget.select()}
-                  onChange={(event) => setCloseCash(event.target.value)}
-                />
-                {closeExpectedHint(closeExpected?.cash ?? null, Number(closeCash) || 0)}
-                {(closeExpected?.till ?? 0) > 0 || (closeExpected?.owner ?? 0) > 0 ? (
-                  <p className="metric-note">
-                    Deducts {formatKes(closeExpected?.till ?? 0)} till restocks
-                    {(closeExpected?.owner ?? 0) > 0 &&
-                      ` · ${formatKes(closeExpected?.owner ?? 0)} owner cash`}
+
+          <Dialog
+            open={closeShiftOpen && currentShift !== null}
+            onOpenChange={(open) => {
+              if (!open) setCloseShiftOpen(false);
+            }}
+          >
+            <DialogContent>
+              <DialogHeader>
+                <DialogTitle>End shift</DialogTitle>
+              </DialogHeader>
+              {currentShift && (
+                <form className="form-grid" onSubmit={submitShiftClose}>
+                  <p className="supporting-copy wide">
+                    {closeExpected
+                      ? "Pre-filled from the system's sales — correct each figure to what you physically count."
+                      : "Enter the till totals counted at handover."}
                   </p>
-                ) : null}
-              </Field>
-              <Field label="M-Pesa · KES">
-                <Input
-                  type="number"
-                  min="0"
-                  inputMode="numeric"
-                  value={closeMpesa}
-                  onFocus={(event) => event.currentTarget.select()}
-                  onChange={(event) => setCloseMpesa(event.target.value)}
-                />
-                {closeExpectedHint(closeExpected?.mpesa ?? null, Number(closeMpesa) || 0)}
-              </Field>
-              <Field label="Debt · KES">
-                <Input
-                  type="number"
-                  min="0"
-                  inputMode="numeric"
-                  value={closeDebt}
-                  onFocus={(event) => event.currentTarget.select()}
-                  onChange={(event) => setCloseDebt(event.target.value)}
-                />
-                {closeExpectedHint(closeExpected?.deni ?? null, Number(closeDebt) || 0)}
-              </Field>
-              {showNote && (
-                <Field label="Why the difference? (required when totals don't match)">
-                  <Input
-                    value={varianceNote}
-                    maxLength={300}
-                    placeholder="Change given, till purchase, missing…"
-                    required={closeDiffers}
-                    onChange={(event) => setVarianceNote(event.target.value)}
-                  />
-                </Field>
+                  <Field label="Cash · KES">
+                    <Input
+                      type="number"
+                      min="0"
+                      inputMode="numeric"
+                      value={closeCash}
+                      onFocus={(event) => event.currentTarget.select()}
+                      onChange={(event) => setCloseCash(event.target.value)}
+                    />
+                    {closeExpectedHint(closeExpected?.cash ?? null, Number(closeCash) || 0)}
+                    {(closeExpected?.till ?? 0) > 0 || (closeExpected?.owner ?? 0) > 0 ? (
+                      <p className="metric-note">
+                        Deducts {formatKes(closeExpected?.till ?? 0)} till restocks
+                        {(closeExpected?.owner ?? 0) > 0 &&
+                          ` · ${formatKes(closeExpected?.owner ?? 0)} owner cash`}
+                      </p>
+                    ) : null}
+                  </Field>
+                  <Field label="M-Pesa · KES">
+                    <Input
+                      type="number"
+                      min="0"
+                      inputMode="numeric"
+                      value={closeMpesa}
+                      onFocus={(event) => event.currentTarget.select()}
+                      onChange={(event) => setCloseMpesa(event.target.value)}
+                    />
+                    {closeExpectedHint(closeExpected?.mpesa ?? null, Number(closeMpesa) || 0)}
+                  </Field>
+                  <Field label="Debt · KES">
+                    <Input
+                      type="number"
+                      min="0"
+                      inputMode="numeric"
+                      value={closeDebt}
+                      onFocus={(event) => event.currentTarget.select()}
+                      onChange={(event) => setCloseDebt(event.target.value)}
+                    />
+                    {closeExpectedHint(closeExpected?.deni ?? null, Number(closeDebt) || 0)}
+                  </Field>
+                  {showNote && (
+                    <Field label="Why the difference? (required when totals don't match)">
+                      <Input
+                        value={varianceNote}
+                        maxLength={300}
+                        placeholder="Change given, till purchase, missing…"
+                        required={closeDiffers}
+                        onChange={(event) => setVarianceNote(event.target.value)}
+                      />
+                    </Field>
+                  )}
+                  <div className="wide button-row">
+                    <Button type="submit" disabled={busy}>
+                      Save handover
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => setCloseShiftOpen(false)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                </form>
               )}
-              <div className="wide button-row">
-                <Button type="submit" disabled={busy}>
-                  Save handover
-                </Button>
-                <Button type="button" variant="outline" onClick={() => setCloseShiftOpen(false)}>
+            </DialogContent>
+          </Dialog>
+
+          <Dialog open={startShiftOpen} onOpenChange={setStartShiftOpen}>
+            <DialogContent className="max-w-sm">
+              <DialogHeader>
+                <DialogTitle>Start shift</DialogTitle>
+              </DialogHeader>
+              <p className="supporting-copy">
+                Opening float is the cash the drawer starts with — enter what is physically in the
+                till, or leave it empty.
+              </p>
+              <Input
+                type="number"
+                min="0"
+                inputMode="numeric"
+                placeholder="Float KES"
+                aria-label="Opening float in KES"
+                value={openFloat}
+                onFocus={(event) => event.currentTarget.select()}
+                onChange={(event) => setOpenFloat(event.target.value)}
+              />
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setStartShiftOpen(false)}>
                   Cancel
                 </Button>
-              </div>
-            </form>
-          )}
+                <Button type="button" onClick={openShift} disabled={busy}>
+                  <Plus size={14} />
+                  Start shift
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
           {notice && (
             <div className="inline-message success mb-4" role="status">
               {notice}
@@ -959,6 +1012,7 @@ function AppPage() {
               setCustomer={setCustomer}
               onCharge={openChargeConfirm}
               busy={busy}
+              shiftOpen={Boolean(currentShift)}
               onRefresh={refresh}
             />
           )}
@@ -970,22 +1024,6 @@ function AppPage() {
           )}
         </main>
       </div>
-
-      {activeTab === "counter" && round.length > 0 && (
-        <div className="checkout-dock" role="region" aria-label="Current round">
-          <div className="checkout-dock-summary">
-            <span className="metric-label">Current round</span>
-            <strong>
-              {roundItems} item{roundItems === 1 ? "" : "s"}
-            </strong>
-          </div>
-          <strong className="checkout-dock-total">{formatKes(roundTotal)}</strong>
-          <Button onClick={openChargeConfirm} disabled={busy || !currentShift}>
-            <ArrowRight size={16} />
-            {busy ? "Recording…" : currentShift ? "Charge round" : "Start a shift first"}
-          </Button>
-        </div>
-      )}
 
       <nav className="mobile-nav" aria-label="Mobile navigation">
         {visibleTabs

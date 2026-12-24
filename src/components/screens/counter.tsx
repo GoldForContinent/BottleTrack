@@ -1,8 +1,15 @@
 import { useMemo, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { Beer, CircleDollarSign, Minus, Plus, X } from "lucide-react";
+import { Banknote, CircleDollarSign, Minus, Plus, Smartphone, UserRound, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   Select,
   SelectContent,
@@ -21,6 +28,26 @@ import {
   EmptyNote,
 } from "./shared";
 
+const catalogTabs = [
+  { id: "popular", label: "Popular" },
+  { id: "all", label: "All" },
+  { id: "bottles", label: "Bottles" },
+  { id: "kegs", label: "Kegs" },
+  { id: "goods", label: "Goods" },
+] as const;
+
+type CatalogTab = (typeof catalogTabs)[number]["id"];
+
+const paymentButtons: { id: PaymentType; label: string; icon: typeof Banknote }[] = [
+  { id: "cash", label: "Cash", icon: Banknote },
+  { id: "mpesa", label: "M-Pesa", icon: Smartphone },
+  { id: "deni", label: "Debt", icon: UserRound },
+  // Ungated on purpose: the bartender must be able to record the owner
+  // taking stock (for themselves or a guest) — otherwise a stock count
+  // reads it as theft.
+  { id: "owner", label: "Owner", icon: CircleDollarSign },
+];
+
 export function CounterView({
   data,
   role,
@@ -34,6 +61,7 @@ export function CounterView({
   setCustomer,
   onCharge,
   busy,
+  shiftOpen,
   onRefresh,
 }: {
   data: Dashboard;
@@ -48,15 +76,19 @@ export function CounterView({
   setCustomer: (value: string) => void;
   onCharge: () => void;
   busy: boolean;
+  shiftOpen: boolean;
   onRefresh: () => Promise<void>;
 }) {
   const ownerCashTakeFn = useServerFn(recordOwnerCashTake);
-  const [drinkId, setDrinkId] = useState(data.drinks[0]?.id ?? "");
-  const [portion, setPortion] = useState("full");
-  // 0 means "the field is empty while typing" — the input clamps to 1–100
-  // on change and restores 1 on blur, so the default is never stuck.
-  const [quantity, setQuantity] = useState(1);
   const [filter, setFilter] = useState("");
+  const [tab, setTab] = useState<CatalogTab>("popular");
+  // Multi-portion products open a big-button picker instead of adding blind.
+  const [pickerDrink, setPickerDrink] = useState<Drink | null>(null);
+  // Phone / narrow-tablet: the round lives in a bottom sheet behind a
+  // sticky items+total bar. On wide desktops the panel is always inline.
+  const [sheetOpen, setSheetOpen] = useState(false);
+  // Per-line quantity drafts so the field can be emptied while typing.
+  const [qtyDraft, setQtyDraft] = useState<Record<string, string>>({});
   // Owner cash take: money out of the drawer, recorded at the counter.
   const [cashTakeOpen, setCashTakeOpen] = useState(false);
   const [cashTakeAmount, setCashTakeAmount] = useState("");
@@ -66,49 +98,12 @@ export function CounterView({
     text: string;
     kind: "success" | "error";
   } | null>(null);
-  const chosen = data.drinks.find((drink) => drink.id === drinkId) ?? data.drinks[0];
-  const options = chosen ? portionOptions(chosen) : [];
-  const selectedPortion = options.find((option) => option.value === portion) ?? options[0];
+
   const query = filter.trim().toLowerCase();
   const matches = data.drinks.filter((drink) => drink.name.toLowerCase().includes(query));
-  // Chips cap at 8 so a large menu never clutters the page: while searching
-  // they show matches; otherwise the most recently sold products come first,
-  // so the default row surfaces what actually moves.
-  const chipSource = (() => {
-    if (query) return matches;
-    const byId = new Map(data.drinks.map((drink) => [drink.id, drink]));
-    const seen = new Set<string>();
-    const ordered: Drink[] = [];
-    for (const sale of data.recentSales) {
-      if (sale.price <= 0 || sale.drink.startsWith("_")) continue;
-      const drink = byId.get(sale.drink);
-      if (!drink || seen.has(drink.id)) continue;
-      seen.add(drink.id);
-      ordered.push(drink);
-    }
-    for (const drink of data.drinks) {
-      if (!seen.has(drink.id)) {
-        seen.add(drink.id);
-        ordered.push(drink);
-      }
-    }
-    return ordered;
-  })();
-  const chipShown = chipSource.slice(0, 8);
-  const chipHint = query
-    ? matches.length > 8
-      ? `Showing 8 of ${matches.length} matches — keep typing to narrow`
-      : ""
-    : data.drinks.length > chipShown.length
-      ? `Showing ${chipShown.length} of ${data.drinks.length} products — search to narrow`
-      : "";
-  // Server pour_units_of mirror: refuse to add what the shelf can't cover
-  // (record_sale raises "Not enough stock" — better to stop at the counter).
-  const pourNeeded =
-    chosen && selectedPortion
-      ? portionPour(chosen, selectedPortion.value, Math.max(1, quantity))
-      : 0;
-  const insufficient = pourNeeded > 0 && !!chosen && chosen.stock_ml + 0.5 < pourNeeded;
+
+  // Popular = today's best-sellers first, then the rest of the catalog —
+  // the same order the old chip row surfaced, now as tiles.
   const favorites = useMemo(() => {
     const start = new Date();
     start.setHours(0, 0, 0, 0);
@@ -122,11 +117,40 @@ export function CounterView({
       .sort((first, second) => second[1] - first[1])
       .map(([id]) => id);
     const ids = [...bestSelling, ...data.drinks.map((drink) => drink.id)];
-    return [...new Set(ids)].slice(0, 5).flatMap((id) => {
+    return [...new Set(ids)].slice(0, 8).flatMap((id) => {
       const drink = data.drinks.find((item) => item.id === id);
       return drink ? [drink] : [];
     });
   }, [data.drinks, data.recentSales]);
+
+  const visibleProducts = (() => {
+    if (query) return matches;
+    if (tab === "popular") return favorites;
+    if (tab === "all") return data.drinks;
+    if (tab === "kegs") return data.drinks.filter((drink) => drink.keg === 1);
+    if (tab === "goods") return data.drinks.filter((drink) => drink.goods === 1);
+    return data.drinks.filter((drink) => drink.keg !== 1 && drink.goods !== 1);
+  })();
+
+  const debtCustomers = data.debts.filter((debt) => debt.amount > 0);
+  const total = round.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
+  const roundItems = round.reduce((sum, line) => sum + line.quantity, 0);
+
+  function stockLabel(drink: Drink): string {
+    const units = stockUnits(drink).toLocaleString("en-KE", { maximumFractionDigits: 1 });
+    return drink.keg === 1 ? `${units} ml` : `${units} ${drink.unit || "units"}`;
+  }
+
+  function tileState(drink: Drink): "out" | "low" | null {
+    const units = stockUnits(drink);
+    if (units <= 0) return "out";
+    const standard = portionOptions(drink)[0];
+    if (!standard) return null;
+    const pour = portionPour(drink, standard.value, 1);
+    // Low = one sale still fits, two don't.
+    if (pour > 0 && units + 0.5 < pour * 2) return "low";
+    return null;
+  }
 
   function addLine(
     drink: Drink,
@@ -159,10 +183,27 @@ export function CounterView({
     });
   }
 
-  function addToRound() {
-    if (!chosen || !selectedPortion || insufficient) return;
-    addLine(chosen, selectedPortion, Math.max(1, quantity));
-    setQuantity(1);
+  // Backstop guard mirroring record_sale's "Not enough stock" — the tile
+  // and picker already disable what the shelf can't cover.
+  function safeAdd(
+    drink: Drink,
+    option: { value: string; label: string; price: number },
+    amount: number,
+  ) {
+    const pour = portionPour(drink, option.value, amount);
+    if (pour > 0 && stockUnits(drink) + 0.5 < pour) return;
+    addLine(drink, option, amount);
+  }
+
+  function tapTile(drink: Drink) {
+    const options = portionOptions(drink);
+    const standard = options[0];
+    if (!standard) return;
+    if (options.length === 1) {
+      safeAdd(drink, standard, 1);
+      return;
+    }
+    setPickerDrink(drink);
   }
 
   function changeLinePortion(line: RoundLine, value: string) {
@@ -181,6 +222,40 @@ export function CounterView({
           : item,
       ),
     );
+  }
+
+  function setLineQuantity(line: RoundLine, raw: string) {
+    setQtyDraft((current) => ({ ...current, [line.operationId]: raw }));
+    const parsed = Number(raw);
+    if (raw !== "" && Number.isFinite(parsed) && parsed >= 1 && parsed <= 100) {
+      setRound((current) =>
+        current.map((item) =>
+          item.operationId === line.operationId ? { ...item, quantity: Math.floor(parsed) } : item,
+        ),
+      );
+    }
+  }
+
+  function commitLineQuantity(line: RoundLine) {
+    const draft = qtyDraft[line.operationId];
+    setQtyDraft((current) => {
+      if (!(line.operationId in current)) return current;
+      const next = { ...current };
+      delete next[line.operationId];
+      return next;
+    });
+    if (draft === undefined) return;
+    const parsed = Number(draft);
+    const final =
+      Number.isFinite(parsed) && draft.trim() !== "" ? Math.floor(parsed) : line.quantity;
+    const clamped = Math.min(100, Math.max(1, final));
+    if (clamped !== line.quantity) {
+      setRound((current) =>
+        current.map((item) =>
+          item.operationId === line.operationId ? { ...item, quantity: clamped } : item,
+        ),
+      );
+    }
   }
 
   async function submitOwnerCashTake(event: FormEvent<HTMLFormElement>) {
@@ -213,354 +288,377 @@ export function CounterView({
     }
   }
 
-  const total = round.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
-  return (
-    <div className="content-columns">
-      <section>
-        <div className="section-block section-first">
-          <div className="section-head">
-            <div>
-              <h2>Counter</h2>
-              <p>Popular today</p>
-            </div>
-            <Beer size={18} />
-          </div>
-          {data.drinks.length === 0 ? (
-            <EmptyNote>Add products in Stock before recording sales.</EmptyNote>
-          ) : (
-            <>
-              {favorites.length > 0 && (
-                <div className="counter-favorites" aria-label="Popular products">
-                  {favorites.map((drink) => {
-                    const drinkOptions = portionOptions(drink);
-                    const standard =
-                      drinkOptions.find((option) => option.value === "full") ?? drinkOptions[0];
-                    const out = stockUnits(drink) <= 0;
-                    return standard ? (
-                      <Button
-                        key={drink.id}
-                        className="favorite-sale-button flex-col items-start justify-center h-auto min-h-16 gap-1"
-                        variant="outline"
-                        disabled={out}
-                        title={out ? "Out of stock" : undefined}
-                        onClick={() => addLine(drink, standard, 1)}
-                      >
-                        <span>{drink.name}</span>
-                        <strong>{out ? "Out" : formatKes(standard.price)}</strong>
-                      </Button>
-                    ) : null;
-                  })}
-                </div>
-              )}
-              <Field label="Find product">
-                <div className="flex items-center gap-2">
-                  <Input
-                    className="flex-1"
-                    value={filter}
-                    onChange={(event) => setFilter(event.target.value)}
-                    placeholder="Search the menu"
-                  />
-                  {filter !== "" && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon"
-                      aria-label="Clear search"
-                      onClick={() => setFilter("")}
-                    >
-                      <X size={14} />
-                    </Button>
-                  )}
-                </div>
-              </Field>
-              <div className="button-row my-3">
-                {chipShown.map((drink) => {
-                  const out = stockUnits(drink) <= 0;
-                  return (
-                    <Button
-                      key={drink.id}
-                      size="sm"
-                      variant={chosen?.id === drink.id ? "secondary" : "outline"}
-                      disabled={out}
-                      title={out ? "Out of stock" : undefined}
-                      onClick={() => {
-                        setDrinkId(drink.id);
-                        setPortion(portionOptions(drink)[0]?.value ?? "full");
-                      }}
-                    >
-                      {drink.name}
-                      {out ? " · out" : ""}
-                    </Button>
-                  );
-                })}
-              </div>
-              {query !== "" && matches.length === 0 && (
-                <p className="field-help">No product named “{filter.trim()}” — add it in Stock.</p>
-              )}
-              {chipHint !== "" && <p className="field-help">{chipHint}</p>}
-              {chosen && (
-                <div className="form-grid">
-                  <Field label="Portion">
-                    <Select value={selectedPortion?.value ?? ""} onValueChange={setPortion}>
-                      <SelectTrigger>
-                        <SelectValue placeholder="Choose portion" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {options.map((option) => (
-                          <SelectItem key={option.value} value={option.value}>
-                            {option.label} · {formatKes(option.price)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </Field>
-                  <Field label="Quantity">
-                    <Input
-                      type="number"
-                      min={1}
-                      max={100}
-                      value={quantity === 0 ? "" : quantity}
-                      onChange={(event) => {
-                        const raw = event.target.value;
-                        // Clamping to 1 on every keystroke re-inserted the
-                        // default the instant the field was cleared — allow
-                        // empty here and clamp on blur / add instead.
-                        if (raw === "") {
-                          setQuantity(0);
-                          return;
-                        }
-                        setQuantity(Math.min(100, Math.max(1, Number(raw) || 1)));
-                      }}
-                      onBlur={() => {
-                        if (quantity === 0) setQuantity(1);
-                      }}
-                    />
-                  </Field>
-                  <div className="wide button-row">
-                    <Button
-                      type="button"
-                      onClick={addToRound}
-                      disabled={!selectedPortion || insufficient}
-                    >
-                      <Plus size={15} />
-                      Add to round
-                    </Button>
-                    <span className="field-help">
-                      {insufficient ? (
-                        <span style={{ color: "var(--destructive)" }}>
-                          Not enough stock — only{" "}
-                          {stockUnits(chosen).toLocaleString("en-KE", { maximumFractionDigits: 1 })}{" "}
-                          {chosen.keg ? "ml" : chosen.unit || "units"} on hand
-                        </span>
-                      ) : (
-                        <>
-                          Stock on hand:{" "}
-                          {stockUnits(chosen).toLocaleString("en-KE", { maximumFractionDigits: 1 })}{" "}
-                          {chosen.keg ? "ml" : chosen.unit || "units"}
-                        </>
-                      )}
-                    </span>
-                  </div>
-                </div>
-              )}
-            </>
-          )}
+  const roundPanel = (
+    <>
+      <div className="round-head">
+        <div>
+          <h2>Round</h2>
+          <p>
+            {roundItems} item{roundItems === 1 ? "" : "s"}
+          </p>
         </div>
-      </section>
-      <section>
-        <div className="section-block section-first">
-          <div className="section-head">
-            <div>
-              <h2>Current round</h2>
-              <p>
-                {round.length} line{round.length === 1 ? "" : "s"}
-              </p>
-            </div>
-            <strong>{formatKes(total)}</strong>
-          </div>
+        <div className="round-head-actions">
           {role === "owner" && (
-            <div className="mb-3">
-              {!cashTakeOpen ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => {
-                    setCashTakeOpen(true);
-                    setCashTakeMsg(null);
-                  }}
-                >
-                  <CircleDollarSign size={14} />
-                  Owner cash take
-                </Button>
-              ) : (
-                <form className="form-fields" onSubmit={submitOwnerCashTake}>
-                  <Field label="Cash from the drawer · KES">
-                    <Input
-                      type="number"
-                      min="1"
-                      inputMode="numeric"
-                      required
-                      autoFocus
-                      value={cashTakeAmount}
-                      onFocus={(event) => event.currentTarget.select()}
-                      onChange={(event) => setCashTakeAmount(event.target.value)}
-                    />
-                  </Field>
-                  <Field label="Note (optional)">
-                    <Input
-                      maxLength={120}
-                      placeholder="Why the cash left the drawer"
-                      value={cashTakeNote}
-                      onChange={(event) => setCashTakeNote(event.target.value)}
-                    />
-                  </Field>
-                  <div className="button-row">
-                    <Button type="submit" variant="outline" disabled={cashTakeBusy}>
-                      Record take
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      onClick={() => {
-                        setCashTakeOpen(false);
-                        setCashTakeMsg(null);
-                      }}
-                    >
-                      Cancel
-                    </Button>
-                  </div>
-                  {cashTakeMsg && (
-                    <p
-                      className={`inline-message${cashTakeMsg.kind === "success" ? " success" : ""}`}
-                      role="status"
-                    >
-                      {cashTakeMsg.text}
-                    </p>
-                  )}
-                </form>
-              )}
-            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setCashTakeOpen(true);
+                setCashTakeMsg(null);
+              }}
+            >
+              <CircleDollarSign size={14} />
+              Drawer
+            </Button>
           )}
-          {round.length === 0 ? (
-            <EmptyNote>Add a drink or item to the round.</EmptyNote>
-          ) : (
-            <div className="round-list">
-              {round.map((line) => {
-                const drink = data.drinks.find((item) => item.id === line.drinkId);
-                const lineOptions = drink ? portionOptions(drink) : [];
-                return (
-                  <div className="round-item" key={line.operationId}>
-                    <div className="round-item-title">
-                      <strong>{line.label}</strong>
-                    </div>
-                    <Select
-                      value={line.size}
-                      onValueChange={(value) => changeLinePortion(line, value)}
-                    >
-                      <SelectTrigger
-                        className="round-portion-trigger"
-                        aria-label={`Portion for ${line.label}`}
-                      >
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {lineOptions.map((option) => (
-                          <SelectItem key={option.value} value={option.value}>
-                            {option.label} · {formatKes(option.price)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <div className="quantity-stepper" aria-label={`Quantity ${line.quantity}`}>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Decrease ${line.label}`}
-                        onClick={() => {
-                          const next =
-                            line.quantity > 1
-                              ? round.map((item) =>
-                                  item.operationId === line.operationId
-                                    ? { ...item, quantity: item.quantity - 1 }
-                                    : item,
-                                )
-                              : round.filter((item) => item.operationId !== line.operationId);
-                          setRound(next);
-                          if (next.length === 0) setRoundId("");
-                        }}
-                      >
-                        <Minus size={14} />
-                      </Button>
-                      <span>{line.quantity}</span>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Increase ${line.label}`}
-                        onClick={() =>
-                          setRound(
-                            round.map((item) =>
-                              item.operationId === line.operationId
-                                ? { ...item, quantity: Math.min(100, item.quantity + 1) }
-                                : item,
-                            ),
-                          )
-                        }
-                      >
-                        <Plus size={14} />
-                      </Button>
-                    </div>
-                    <strong className="round-line-total">
-                      {formatKes(line.unitPrice * line.quantity)}
-                    </strong>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="round-close"
+            aria-label="Close round"
+            onClick={() => setSheetOpen(false)}
+          >
+            <X size={16} />
+          </Button>
+        </div>
+      </div>
+
+      <div className="round-lines">
+        {round.length === 0 ? (
+          <EmptyNote>Tap a product to add it to the round.</EmptyNote>
+        ) : (
+          round.map((line) => {
+            const drink = data.drinks.find((item) => item.id === line.drinkId);
+            const lineOptions = drink ? portionOptions(drink) : [];
+            return (
+              <div className="round-item" key={line.operationId}>
+                <strong className="round-item-title">{line.label}</strong>
+                <strong className="round-line-total">
+                  {formatKes(line.unitPrice * line.quantity)}
+                </strong>
+                <Select value={line.size} onValueChange={(value) => changeLinePortion(line, value)}>
+                  <SelectTrigger
+                    className="round-portion-trigger"
+                    aria-label={`Portion for ${line.label}`}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {lineOptions.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label} · {formatKes(option.price)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <div className="round-line-tools">
+                  <div className="quantity-stepper" aria-label={`Quantity ${line.quantity}`}>
                     <Button
                       variant="ghost"
                       size="icon"
-                      aria-label={`Remove ${line.label}`}
+                      aria-label={`Decrease ${line.label}`}
                       onClick={() => {
-                        const next = round.filter((item) => item.operationId !== line.operationId);
+                        const next =
+                          line.quantity > 1
+                            ? round.map((item) =>
+                                item.operationId === line.operationId
+                                  ? { ...item, quantity: item.quantity - 1 }
+                                  : item,
+                              )
+                            : round.filter((item) => item.operationId !== line.operationId);
                         setRound(next);
                         if (next.length === 0) setRoundId("");
                       }}
                     >
-                      <X size={14} />
+                      <Minus size={14} />
+                    </Button>
+                    <input
+                      className="qty-input"
+                      type="number"
+                      min={1}
+                      max={100}
+                      inputMode="numeric"
+                      aria-label={`Quantity for ${line.label}`}
+                      value={qtyDraft[line.operationId] ?? String(line.quantity)}
+                      onChange={(event) => setLineQuantity(line, event.target.value)}
+                      onBlur={() => commitLineQuantity(line)}
+                    />
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Increase ${line.label}`}
+                      onClick={() =>
+                        setRound(
+                          round.map((item) =>
+                            item.operationId === line.operationId
+                              ? { ...item, quantity: Math.min(100, item.quantity + 1) }
+                              : item,
+                          ),
+                        )
+                      }
+                    >
+                      <Plus size={14} />
                     </Button>
                   </div>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Remove ${line.label}`}
+                    onClick={() => {
+                      const next = round.filter((item) => item.operationId !== line.operationId);
+                      setRound(next);
+                      if (next.length === 0) setRoundId("");
+                    }}
+                  >
+                    <X size={14} />
+                  </Button>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {round.length > 0 && (
+        <div className="round-pay">
+          <div className="pay-grid" role="radiogroup" aria-label="Payment method">
+            {paymentButtons.map((option) => {
+              const Icon = option.icon;
+              const active = payment === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  className={`pay-button${active ? " active" : ""}`}
+                  onClick={() => setPayment(option.id)}
+                >
+                  <Icon size={17} />
+                  <span>{option.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          {payment === "deni" && (
+            <Field label="Customer">
+              <Input
+                list="kaunta-debt-customers"
+                value={customer}
+                onChange={(event) => setCustomer(event.target.value)}
+                placeholder="Customer name"
+              />
+              <datalist id="kaunta-debt-customers">
+                {debtCustomers.map((debt) => (
+                  <option key={debt.name} value={debt.name} />
+                ))}
+              </datalist>
+            </Field>
+          )}
+        </div>
+      )}
+
+      <div className="round-footer">
+        <div className="round-footer-sum">
+          <span className="metric-label">
+            {roundItems} item{roundItems === 1 ? "" : "s"}
+          </span>
+          <strong className="round-footer-total">{formatKes(total)}</strong>
+        </div>
+        <Button
+          className="charge-button"
+          onClick={onCharge}
+          disabled={busy || !shiftOpen || round.length === 0}
+        >
+          {busy ? "Recording…" : shiftOpen ? "Charge" : "Start a shift first"}
+        </Button>
+      </div>
+    </>
+  );
+
+  return (
+    <>
+      <div className="counter-shell">
+        <section className="counter-catalog" aria-label="Product catalog">
+          <div className="counter-toolbar">
+            <div className="counter-search">
+              <Input
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+                placeholder="Search products"
+                aria-label="Search products"
+              />
+              {filter !== "" && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  aria-label="Clear search"
+                  onClick={() => setFilter("")}
+                >
+                  <X size={14} />
+                </Button>
+              )}
+            </div>
+            <div className="counter-tabs" role="tablist" aria-label="Product categories">
+              {catalogTabs.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === item.id && query === ""}
+                  className={`counter-tab${tab === item.id && query === "" ? " active" : ""}`}
+                  onClick={() => {
+                    setTab(item.id);
+                    setFilter("");
+                  }}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {data.drinks.length === 0 ? (
+            <EmptyNote>Add products in Stock before recording sales.</EmptyNote>
+          ) : visibleProducts.length === 0 ? (
+            <p className="field-help">No product named “{filter.trim()}” — add it in Stock.</p>
+          ) : (
+            <div className="product-grid">
+              {visibleProducts.map((drink) => {
+                const state = tileState(drink);
+                const standard = portionOptions(drink)[0];
+                return (
+                  <button
+                    key={drink.id}
+                    type="button"
+                    className={`product-tile${state ? ` ${state}` : ""}`}
+                    disabled={state === "out" || !standard}
+                    aria-label={
+                      state === "out"
+                        ? `${drink.name}, out of stock`
+                        : `Add ${drink.name}, ${standard ? formatKes(standard.price) : ""}`
+                    }
+                    onClick={() => tapTile(drink)}
+                  >
+                    <span className="tile-name">{drink.name}</span>
+                    <strong className="tile-price">
+                      {standard ? formatKes(standard.price) : "—"}
+                    </strong>
+                    <span className="tile-stock">
+                      {state === "out"
+                        ? "Out of stock"
+                        : state === "low"
+                          ? `Low · ${stockLabel(drink)} left`
+                          : `${stockLabel(drink)} left`}
+                    </span>
+                  </button>
                 );
               })}
             </div>
           )}
-          {round.length > 0 && (
-            <div className="form-fields">
-              <Field label="Payment">
-                <Select value={payment} onValueChange={(value) => setPayment(value as PaymentType)}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="cash">Cash</SelectItem>
-                    <SelectItem value="mpesa">M-Pesa</SelectItem>
-                    <SelectItem value="deni">Customer debt</SelectItem>
-                    {/* Ungated on purpose: the bartender must be able to
-                        record the owner taking stock (for themselves or a
-                        guest) — otherwise a stock count reads it as theft. */}
-                    <SelectItem value="owner">Owner take</SelectItem>
-                  </SelectContent>
-                </Select>
-              </Field>
-              {payment === "deni" && (
-                <Field label="Customer">
-                  <Input
-                    value={customer}
-                    onChange={(event) => setCustomer(event.target.value)}
-                    placeholder="Customer name"
-                  />
-                </Field>
-              )}
-            </div>
-          )}
+        </section>
+
+        <aside className={`round-panel${sheetOpen ? " open" : ""}`} aria-label="Current round">
+          {roundPanel}
+        </aside>
+      </div>
+
+      {round.length > 0 && (
+        <div className="round-bar" role="region" aria-label="Current round">
+          <button type="button" className="round-bar-summary" onClick={() => setSheetOpen(true)}>
+            <span className="metric-label">
+              {roundItems} item{roundItems === 1 ? "" : "s"}
+            </span>
+            <strong>{formatKes(total)}</strong>
+          </button>
+          <Button variant="outline" size="sm" onClick={() => setSheetOpen(true)}>
+            View round
+          </Button>
         </div>
-      </section>
-    </div>
+      )}
+      {sheetOpen && (
+        <div className="round-backdrop" onClick={() => setSheetOpen(false)} aria-hidden />
+      )}
+
+      <Dialog open={pickerDrink !== null} onOpenChange={(open) => !open && setPickerDrink(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>{pickerDrink?.name ?? "Choose a portion"}</DialogTitle>
+          </DialogHeader>
+          <div className="portion-picker">
+            {pickerDrink &&
+              portionOptions(pickerDrink).map((option) => {
+                const pour = portionPour(pickerDrink, option.value, 1);
+                const short = pour > 0 && stockUnits(pickerDrink) + 0.5 < pour;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    className="portion-option"
+                    disabled={short}
+                    onClick={() => {
+                      safeAdd(pickerDrink, option, 1);
+                      setPickerDrink(null);
+                    }}
+                  >
+                    <span>{option.label}</span>
+                    <strong>{formatKes(option.price)}</strong>
+                    {short && <em>Not enough stock</em>}
+                  </button>
+                );
+              })}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={cashTakeOpen} onOpenChange={setCashTakeOpen}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Drawer — owner cash take</DialogTitle>
+          </DialogHeader>
+          <form className="form-fields" onSubmit={submitOwnerCashTake}>
+            <Field label="Cash from the drawer · KES">
+              <Input
+                type="number"
+                min="1"
+                inputMode="numeric"
+                required
+                autoFocus
+                value={cashTakeAmount}
+                onFocus={(event) => event.currentTarget.select()}
+                onChange={(event) => setCashTakeAmount(event.target.value)}
+              />
+            </Field>
+            <Field label="Note (optional)">
+              <Input
+                maxLength={120}
+                placeholder="Why the cash left the drawer"
+                value={cashTakeNote}
+                onChange={(event) => setCashTakeNote(event.target.value)}
+              />
+            </Field>
+            <div className="button-row">
+              <Button type="submit" variant="outline" disabled={cashTakeBusy}>
+                Record take
+              </Button>
+              <Button type="button" variant="ghost" onClick={() => setCashTakeOpen(false)}>
+                Cancel
+              </Button>
+            </div>
+            {cashTakeMsg && (
+              <p
+                className={`inline-message${cashTakeMsg.kind === "success" ? " success" : ""}`}
+                role="status"
+              >
+                {cashTakeMsg.text}
+              </p>
+            )}
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }

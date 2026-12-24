@@ -117,7 +117,8 @@ export function CounterView({
       .sort((first, second) => second[1] - first[1])
       .map(([id]) => id);
     const ids = [...bestSelling, ...data.drinks.map((drink) => drink.id)];
-    return [...new Set(ids)].slice(0, 8).flatMap((id) => {
+    // 12 keeps a full default grid at 1366×768 without scrolling.
+    return [...new Set(ids)].slice(0, 12).flatMap((id) => {
       const drink = data.drinks.find((item) => item.id === id);
       return drink ? [drink] : [];
     });
@@ -142,13 +143,14 @@ export function CounterView({
   }
 
   function tileState(drink: Drink): "out" | "low" | null {
-    const units = stockUnits(drink);
-    if (units <= 0) return "out";
+    // portionPour mirrors pour_units_of: it is expressed on the stock_ml
+    // scale (ml for bottles/kegs, units for goods) — compare like for like.
+    if (drink.stock_ml <= 0) return "out";
     const standard = portionOptions(drink)[0];
     if (!standard) return null;
     const pour = portionPour(drink, standard.value, 1);
     // Low = one sale still fits, two don't.
-    if (pour > 0 && units + 0.5 < pour * 2) return "low";
+    if (pour > 0 && drink.stock_ml + 0.5 < pour * 2) return "low";
     return null;
   }
 
@@ -191,7 +193,7 @@ export function CounterView({
     amount: number,
   ) {
     const pour = portionPour(drink, option.value, amount);
-    if (pour > 0 && stockUnits(drink) + 0.5 < pour) return;
+    if (pour > 0 && drink.stock_ml + 0.5 < pour) return;
     addLine(drink, option, amount);
   }
 
@@ -592,7 +594,7 @@ export function CounterView({
             {pickerDrink &&
               portionOptions(pickerDrink).map((option) => {
                 const pour = portionPour(pickerDrink, option.value, 1);
-                const short = pour > 0 && stockUnits(pickerDrink) + 0.5 < pour;
+                const short = pour > 0 && pickerDrink.stock_ml + 0.5 < pour;
                 return (
                   <button
                     key={option.value}

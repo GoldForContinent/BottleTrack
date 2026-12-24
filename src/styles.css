@@ -623,6 +623,11 @@
     flex: none;
     text-align: right;
   }
+  /* Amount stacks over its payment label — no more "KES 500Cash" jam. */
+  .data-row-side > span {
+    display: block;
+    margin-top: 2px;
+  }
   .empty-note {
     border: 1px dashed color-mix(in oklab, var(--ledger-line) 70%, transparent);
     border-radius: 10px;
@@ -701,8 +706,10 @@
     display: grid;
     grid-template-columns: minmax(0, 1fr) 360px;
     gap: 20px;
-    height: calc(100vh - 96px);
-    height: calc(100dvh - 96px);
+    /* Topbar 56 + workspace padding 20 top / 56 bottom = 132: the shell
+       fills the rest so the Counter never scrolls the page at desktop. */
+    height: calc(100vh - 132px);
+    height: calc(100dvh - 132px);
     min-height: 460px;
   }
   .counter-catalog {
@@ -815,8 +822,8 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
-    max-height: calc(100vh - 96px);
-    max-height: calc(100dvh - 96px);
+    max-height: calc(100vh - 132px);
+    max-height: calc(100dvh - 132px);
     gap: 10px;
     border: 1px solid var(--ledger-line);
     border-radius: 14px;
@@ -1275,6 +1282,14 @@
       font-variant-numeric: tabular-nums;
     }
   }
+  /* After the sheet block on purpose: at phone widths the bar must sit
+     above the bottom nav, and this later rule wins the cascade. */
+  @media (max-width: 700px) {
+    .round-bar {
+      bottom: calc(70px + env(safe-area-inset-bottom));
+      padding-bottom: 10px;
+    }
+  }
   @media (prefers-reduced-motion: reduce) {
     *,
     *::before,
@@ -1314,5 +1329,13 @@
 @media (max-width: 700px) {
   .stock-actions {
     top: 56px;
+  }
+}
+
+/* Unlayered so it beats the Button utility classes: the sheet close
+   button only exists below 1100px, where the panel is a bottom sheet. */
+@media (min-width: 1100px) {
+  .round-close {
+    display: none;
   }
 }

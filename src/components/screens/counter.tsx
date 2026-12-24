@@ -485,46 +485,31 @@ export function CounterView({
       <div className="counter-shell">
         <section className="counter-catalog" aria-label="Product catalog">
           <div className="counter-toolbar">
-            <div className="counter-search">
-              <Input
-                value={filter}
-                onChange={(event) => setFilter(event.target.value)}
-                placeholder="Search products"
-                aria-label="Search products"
-              />
-              {filter !== "" && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  aria-label="Clear search"
-                  onClick={() => setFilter("")}
-                >
-                  <X size={14} />
-                </Button>
-              )}
-            </div>
-            <div className="counter-tabs-row">
-              <div className="counter-tabs" role="tablist" aria-label="Product categories">
-                {catalogTabs.map((item) => (
-                  <button
-                    key={item.id}
+            {/* Search + owner action share one row (same shape as Stock);
+                the category pills get a full row of their own below. */}
+            <div className="counter-search-row">
+              <div className="counter-search">
+                <Input
+                  value={filter}
+                  onChange={(event) => setFilter(event.target.value)}
+                  placeholder="Search products"
+                  aria-label="Search products"
+                />
+                {filter !== "" && (
+                  <Button
                     type="button"
-                    role="tab"
-                    aria-selected={tab === item.id && query === ""}
-                    className={`counter-tab${tab === item.id && query === "" ? " active" : ""}`}
-                    onClick={() => {
-                      setTab(item.id);
-                      setFilter("");
-                    }}
+                    variant="outline"
+                    size="icon"
+                    aria-label="Clear search"
+                    onClick={() => setFilter("")}
                   >
-                    {item.label}
-                  </button>
-                ))}
+                    <X size={14} />
+                  </Button>
+                )}
               </div>
-              {/* Phone: the round sheet is unreachable while the round is
-                  empty, so owners need the Drawer right here in the toolbar.
-                  Hidden ≥701px where the round head already carries it. */}
+              {/* Phone/tablet: the round sheet is unreachable while the
+                  round is empty, so owners get the Drawer right here.
+                  Hidden ≥1100px where the round head already carries it. */}
               {role === "owner" && (
                 <Button
                   type="button"
@@ -540,6 +525,23 @@ export function CounterView({
                   Drawer
                 </Button>
               )}
+            </div>
+            <div className="counter-tabs" role="tablist" aria-label="Product categories">
+              {catalogTabs.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === item.id && query === ""}
+                  className={`counter-tab${tab === item.id && query === "" ? " active" : ""}`}
+                  onClick={() => {
+                    setTab(item.id);
+                    setFilter("");
+                  }}
+                >
+                  {item.label}
+                </button>
+              ))}
             </div>
           </div>
 

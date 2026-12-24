@@ -148,6 +148,12 @@ const tabItems: { id: Tab; label: string; icon: LucideIcon }[] = [
   { id: "owner", label: "Owner desk", icon: ShieldCheck },
 ];
 
+/** "3:41" — hours:minutes a shift has been running. */
+function formatShiftElapsed(ms: number): string {
+  const totalMinutes = Math.max(0, Math.floor(ms / 60_000));
+  return `${Math.floor(totalMinutes / 60)}:${String(totalMinutes % 60).padStart(2, "0")}`;
+}
+
 function AppPage() {
   const { data } = useSuspenseQuery({
     ...dashboardQuery,
@@ -165,6 +171,19 @@ function AppPage() {
     search.tab ?? (data.role === "staff" ? "counter" : "overview"),
   );
   const [online, setOnline] = useState(true);
+  // This user's open shift, and a 10s-ticking clock for the top chip,
+  // which shows how long the shift has been running (it used to print
+  // the start time, which looked like a frozen counter). Defined up
+  // here — before the early returns — so the hooks always run.
+  const currentShift = data.shifts.find(
+    (shift) => shift.user_id === data.user.id && shift.close_at === null,
+  );
+  const [clockTick, setClockTick] = useState(() => Date.now());
+  useEffect(() => {
+    if (!currentShift) return;
+    const timer = window.setInterval(() => setClockTick(Date.now()), 10_000);
+    return () => window.clearInterval(timer);
+  }, [currentShift]);
   const [pendingSales, setPendingSales] = useState<PendingSale[]>([]);
   const [round, setRound] = useState<RoundLine[]>([]);
   const [roundId, setRoundId] = useState("");
@@ -468,9 +487,7 @@ function AppPage() {
     .slice(0, 2)
     .join("")
     .toUpperCase();
-  const currentShift = data.shifts.find(
-    (shift) => shift.user_id === data.user.id && shift.close_at === null,
-  );
+
   // Most recent closed shift on this bar — the drawer handover the next
   // operator inherits, shown before they start their own shift.
   const previousHandover = data.shifts.find((shift) => shift.close_at !== null);
@@ -628,17 +645,25 @@ function AppPage() {
             type="button"
             className={`shift-chip${currentShift ? "" : " closed"}`}
             onClick={() => (currentShift ? beginCloseShift() : setStartShiftOpen(true))}
-            title={currentShift ? "End shift" : "Start shift"}
+            title={
+              currentShift
+                ? `Open since ${
+                    currentShift.open_at
+                      ? new Date(currentShift.open_at).toLocaleTimeString("en-KE", {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                          hour12: false,
+                        })
+                      : "—"
+                  } · tap to end`
+                : "Start shift"
+            }
           >
             <Clock size={14} />
             <span className="shift-chip-label">Shift</span>
             <strong>
               {currentShift
-                ? new Date(currentShift.open_at ?? Date.now()).toLocaleTimeString("en-KE", {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                    hour12: false,
-                  })
+                ? formatShiftElapsed(clockTick - (currentShift.open_at ?? clockTick))
                 : "Closed"}
             </strong>
             <ChevronDown size={14} />

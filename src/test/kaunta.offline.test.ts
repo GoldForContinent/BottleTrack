@@ -14,6 +14,7 @@ function sale(operationId: string): PendingSale {
     quantity: 1,
     payment: "cash",
     customer: "",
+    phone: "",
     round: "round-1",
     operationId,
   };

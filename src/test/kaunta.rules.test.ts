@@ -148,6 +148,7 @@ describe("Kaunta offline sales", () => {
       quantity: 1,
       payment: "cash",
       customer: "",
+      phone: "",
       round: "round-1",
       operationId,
     });

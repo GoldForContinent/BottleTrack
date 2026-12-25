@@ -4,6 +4,7 @@ export type PendingSale = {
   quantity: number;
   payment: "cash" | "mpesa" | "deni" | "owner";
   customer: string;
+  phone: string;
   round: string;
   operationId: string;
 };

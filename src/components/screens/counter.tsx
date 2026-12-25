@@ -59,6 +59,8 @@ export function CounterView({
   setPayment,
   customer,
   setCustomer,
+  debtPhone,
+  setDebtPhone,
   onCharge,
   busy,
   shiftOpen,
@@ -74,6 +76,8 @@ export function CounterView({
   setPayment: (value: PaymentType) => void;
   customer: string;
   setCustomer: (value: string) => void;
+  debtPhone: string;
+  setDebtPhone: (value: string) => void;
   onCharge: () => void;
   busy: boolean;
   shiftOpen: boolean;
@@ -457,6 +461,18 @@ export function CounterView({
                   <option key={debt.name} value={debt.name} />
                 ))}
               </datalist>
+            </Field>
+          )}
+          {payment === "deni" && (
+            <Field label="Phone · optional">
+              <Input
+                type="tel"
+                value={debtPhone}
+                onChange={(event) => setDebtPhone(event.target.value)}
+                placeholder="07… — so the owner can call"
+                maxLength={20}
+                aria-label="Debtor phone number (optional)"
+              />
             </Field>
           )}
         </div>

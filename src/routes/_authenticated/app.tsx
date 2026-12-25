@@ -189,6 +189,9 @@ function AppPage() {
   const [roundId, setRoundId] = useState("");
   const [payment, setPayment] = useState<PaymentType>("cash");
   const [customer, setCustomer] = useState("");
+  // Optional debtor phone captured with debt sales — the owner can call
+  // the customer when the bartender is away.
+  const [debtPhone, setDebtPhone] = useState("");
   const [closeShiftOpen, setCloseShiftOpen] = useState(false);
   const [startShiftOpen, setStartShiftOpen] = useState(false);
   // Optional change money placed in the drawer when the shift opens —
@@ -395,6 +398,7 @@ function AppPage() {
       quantity: item.quantity,
       payment,
       customer: customer.trim(),
+      phone: debtPhone.trim(),
       round: roundId,
       operationId: item.operationId,
     }));
@@ -411,6 +415,7 @@ function AppPage() {
       setRound([]);
       setRoundId("");
       setCustomer("");
+      setDebtPhone("");
       await refresh();
       setSaleCard({ kind: "recorded", ...receipt });
     } catch (error) {
@@ -1057,6 +1062,8 @@ function AppPage() {
               setPayment={setPayment}
               customer={customer}
               setCustomer={setCustomer}
+              debtPhone={debtPhone}
+              setDebtPhone={setDebtPhone}
               onCharge={openChargeConfirm}
               busy={busy}
               shiftOpen={Boolean(currentShift)}

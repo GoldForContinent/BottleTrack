@@ -1450,6 +1450,51 @@
     align-items: center;
     gap: 14px;
   }
+  .debt-contact {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+  }
+  .debt-phone {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1;
+    min-width: 0;
+  }
+  .debt-phone .metric-label {
+    flex: none;
+  }
+  .debt-phone strong {
+    flex: 1;
+    min-width: 0;
+    font-size: 15px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .debt-contact a {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .debt-purchases {
+    display: grid;
+    gap: 6px;
+    width: 100%;
+  }
+  .debt-purchase {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 14px;
+    color: var(--muted-foreground);
+  }
+  .debt-purchase-meta {
+    flex: none;
+    font-variant-numeric: tabular-nums;
+    color: var(--foreground);
+  }
   .debt-row {
     width: 100%;
     font: inherit;

@@ -160,16 +160,19 @@ export type Database = {
           amount: number
           bar_id: string
           name: string
+          phone: string | null
         }
         Insert: {
           amount?: number
           bar_id: string
           name: string
+          phone?: string | null
         }
         Update: {
           amount?: number
           bar_id?: string
           name?: string
+          phone?: string | null
         }
         Relationships: [
           {
@@ -791,6 +794,10 @@ export type Database = {
     Functions: {
       adjust_customer_debt: {
         Args: { p_action: string; p_amount: number; p_method?: string; p_name: string }
+        Returns: Json
+      }
+      set_debt_phone: {
+        Args: { p_name: string; p_phone: string }
         Returns: Json
       }
       admin_set_subscription: {

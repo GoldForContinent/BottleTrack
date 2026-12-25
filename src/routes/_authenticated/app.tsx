@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { queryOptions, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -60,13 +60,18 @@ import {
   setShift,
   shiftExpected,
 } from "@/lib/kaunta.functions";
-import { formatKes, getSubscriptionStatus } from "@/lib/kaunta.rules";
+import { formatKes, getSubscriptionAccess } from "@/lib/kaunta.rules";
 import {
-  acknowledgeOutbox,
-  appendOutbox,
-  readOutbox,
+  appendOperation,
+  discardOperation,
+  OFFLINE_QUEUE_EVENT,
+  readOperations,
+  retryOperation,
+  syncOperations,
+  type OfflineOperation,
   type PendingSale,
 } from "@/lib/kaunta.offline";
+import { useOfflineOperationHandlers } from "@/lib/kaunta.offline.handlers";
 import {
   type Dashboard,
   type Sale,
@@ -79,6 +84,13 @@ import {
   Field,
   paymentLabel,
 } from "@/components/screens/shared";
+import {
+  offlineStorageKey,
+  runOffline,
+  offlineResultMessage,
+  withQueuedShiftActions,
+} from "@/lib/kaunta.offline.execution";
+import { OfflineQueueDialog } from "@/components/screens/offline-queue";
 import { OverviewView } from "@/components/screens/overview";
 import { CounterView } from "@/components/screens/counter";
 import { StockView } from "@/components/screens/stock";
@@ -167,15 +179,17 @@ function AppPage() {
   const recordSaleFn = useServerFn(recordSale);
   const setShiftFn = useServerFn(setShift);
   const shiftExpectedFn = useServerFn(shiftExpected);
+  const offlineHandlers = useOfflineOperationHandlers();
   const [activeTab, setActiveTab] = useState<Tab>(
     search.tab ?? (data.role === "staff" ? "counter" : "overview"),
   );
   const [online, setOnline] = useState(true);
-  // This user's open shift, and a 10s-ticking clock for the top chip,
-  // which shows how long the shift has been running (it used to print
-  // the start time, which looked like a frozen counter). Defined up
-  // here — before the early returns — so the hooks always run.
-  const currentShift = data.shifts.find(
+  const [pendingOperations, setPendingOperations] = useState<OfflineOperation[]>([]);
+  // This user's open shift, including a shift whose open operation is still
+  // waiting in the durable outbox. The clock is defined before early returns
+  // so the hooks always run in the same order.
+  const screenData = withQueuedShiftActions(data, pendingOperations);
+  const currentShift = screenData.shifts.find(
     (shift) => shift.user_id === data.user.id && shift.close_at === null,
   );
   const phase2Shift = currentShift?.open_cash !== null && currentShift?.open_cash !== undefined;
@@ -185,7 +199,6 @@ function AppPage() {
     const timer = window.setInterval(() => setClockTick(Date.now()), 10_000);
     return () => window.clearInterval(timer);
   }, [currentShift]);
-  const [pendingSales, setPendingSales] = useState<PendingSale[]>([]);
   const [round, setRound] = useState<RoundLine[]>([]);
   const [roundId, setRoundId] = useState("");
   const [payment, setPayment] = useState<PaymentType>("cash");
@@ -228,6 +241,8 @@ function AppPage() {
   const [noteShown, setNoteShown] = useState(false);
   const showNote = expectedSettled && (closeExpected === null || closeDiffers || noteShown);
   const [notice, setNotice] = useState("");
+  const [queueReviewOpen, setQueueReviewOpen] = useState(false);
+  const [queueBusy, setQueueBusy] = useState(false);
   const [busy, setBusy] = useState(false);
   const [lightMode, setLightMode] = useState(false);
   const [chargeConfirmOpen, setChargeConfirmOpen] = useState(false);
@@ -259,7 +274,7 @@ function AppPage() {
     }
   }, [data.handover, openFloat, openMpesa]);
 
-  const storageKey = `kaunta:outbox:${data.user.id}:${data.bar?.id ?? "setup"}`;
+  const storageKey = offlineStorageKey(data);
 
   useEffect(() => {
     if (search.tab) setActiveTab(search.tab);
@@ -282,52 +297,72 @@ function AppPage() {
     }
   }, [lightMode]);
 
+  const refreshQueue = useCallback(async () => {
+    const operations = await readOperations(storageKey);
+    setPendingOperations(operations);
+  }, [storageKey]);
+  const syncInFlightRef = useRef(false);
+  const syncQueue = useCallback(async () => {
+    setOnline(navigator.onLine);
+    if (!navigator.onLine || !data.bar || syncInFlightRef.current) return;
+    syncInFlightRef.current = true;
+    try {
+      const summary = await syncOperations(storageKey, offlineHandlers, { receiptBacked: true });
+      setPendingOperations(summary.operations);
+      if (summary.synced > 0) {
+        await queryClient.invalidateQueries({ queryKey: ["kaunta", "dashboard"] });
+      }
+      if (summary.conflicts > 0) {
+        setNotice(
+          `${summary.conflicts} offline transaction${summary.conflicts === 1 ? "" : "s"} need review before replay can continue.`,
+        );
+      }
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not sync offline transactions.");
+    } finally {
+      syncInFlightRef.current = false;
+    }
+  }, [data.bar, offlineHandlers, queryClient, storageKey]);
+
   useEffect(() => {
     let cancelled = false;
-    let syncInFlight = false;
-    const readQueue = async () => {
-      const saved = await readOutbox(storageKey);
-      if (!cancelled) setPendingSales(saved);
-    };
     const updateNetwork = () => setOnline(navigator.onLine);
-    const syncQueue = async () => {
-      updateNetwork();
-      if (!navigator.onLine || !data.bar || syncInFlight) return;
-      syncInFlight = true;
-      try {
-        let queue = await readOutbox(storageKey);
-        if (!cancelled) setPendingSales(queue);
-        const batch = [...queue];
-        for (const sale of batch) {
-          try {
-            await recordSaleFn({ data: sale });
-            queue = await acknowledgeOutbox(storageKey, new Set([sale.operationId]));
-            if (!cancelled) setPendingSales(queue);
-          } catch {
-            break;
-          }
-        }
-        if (!cancelled && batch.length > 0 && queue.length === 0) {
-          await queryClient.invalidateQueries({ queryKey: ["kaunta", "dashboard"] });
-        }
-      } finally {
-        syncInFlight = false;
+    const onQueueChanged = (event: Event) => {
+      const key = (event as CustomEvent<{ key?: string }>).detail?.key;
+      if (key === storageKey && !cancelled) void refreshQueue().catch(() => undefined);
+    };
+    const onStorage = (event: StorageEvent) => {
+      // localStorage mirrors are written after every IndexedDB update, so
+      // another tab can refresh without waiting for the next focus/refetch.
+      if (!cancelled && (event.key === storageKey || event.key === `${storageKey}:operations`)) {
+        void refreshQueue().catch(() => undefined);
       }
     };
     updateNetwork();
     window.addEventListener("online", syncQueue);
     window.addEventListener("offline", updateNetwork);
-    void readQueue().then(() => {
-      if (!cancelled && navigator.storage?.persist)
-        void navigator.storage.persist().catch(() => false);
-      if (!cancelled && navigator.onLine) void syncQueue();
-    });
+    window.addEventListener("storage", onStorage);
+    window.addEventListener(OFFLINE_QUEUE_EVENT, onQueueChanged);
+    void refreshQueue()
+      .then(() => {
+        if (!cancelled && navigator.storage?.persist)
+          void navigator.storage.persist().catch(() => false);
+        if (!cancelled && navigator.onLine) void syncQueue();
+      })
+      .catch((error) => {
+        if (!cancelled)
+          setNotice(
+            error instanceof Error ? error.message : "Could not read offline transactions.",
+          );
+      });
     return () => {
       cancelled = true;
       window.removeEventListener("online", syncQueue);
       window.removeEventListener("offline", updateNetwork);
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener(OFFLINE_QUEUE_EVENT, onQueueChanged);
     };
-  }, [data.bar, queryClient, recordSaleFn, storageKey]);
+  }, [refreshQueue, storageKey, syncQueue]);
 
   // Once a real difference has appeared, keep the explanation field
   // visible until the form closes — it must never vanish mid-edit.
@@ -339,13 +374,13 @@ function AppPage() {
     await queryClient.invalidateQueries({ queryKey: ["kaunta", "dashboard"] });
   };
 
-  async function makeBar(name: string, plan: "small" | "club", payMode: "manual" | "stk") {
+  async function makeBar(name: string) {
     setBusy(true);
     setNotice("");
     try {
-      await createBarFn({ data: { name, plan, payMode } });
+      await createBarFn({ data: { name } });
       await refresh();
-      setNotice("Your bar is ready.");
+      setNotice("Your bar is ready. Choose a prepaid package in the owner desk.");
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Could not set up your bar.");
     } finally {
@@ -366,9 +401,53 @@ function AppPage() {
     }
   }
 
-  async function queueOffline(sales: PendingSale[]) {
-    const next = await appendOutbox(storageKey, sales);
-    setPendingSales(next);
+  async function queueSales(sales: PendingSale[]): Promise<OfflineOperation[]> {
+    const operations: OfflineOperation[] = [];
+    for (const sale of sales) {
+      operations.push(await appendOperation(storageKey, { type: "sale", payload: sale }));
+    }
+    await refreshQueue();
+    return operations;
+  }
+
+  async function runQueueSync() {
+    setQueueBusy(true);
+    try {
+      await syncQueue();
+    } finally {
+      setQueueBusy(false);
+    }
+  }
+
+  async function retryQueuedOperation(id: string) {
+    const operation = pendingOperations.find((item) => item.id === id);
+    if (
+      operation?.conflict?.uncertain &&
+      !window.confirm(
+        "The server may already have received this transaction. Review the ledger before retrying it?",
+      )
+    ) {
+      return;
+    }
+    setQueueBusy(true);
+    try {
+      await retryOperation(storageKey, id);
+      await refreshQueue();
+      await syncQueue();
+    } finally {
+      setQueueBusy(false);
+    }
+  }
+
+  async function discardQueuedOperation(operation: OfflineOperation) {
+    if (!window.confirm(`Remove this queued ${operation.type} from this device?`)) return;
+    setQueueBusy(true);
+    try {
+      await discardOperation(storageKey, operation.id);
+      await refreshQueue();
+    } finally {
+      setQueueBusy(false);
+    }
   }
 
   // Pre-charge confirmation: show the round's lines, totals and payment
@@ -385,7 +464,7 @@ function AppPage() {
 
   async function chargeRound() {
     if (round.length === 0) return;
-    if (!data.shifts.some((shift) => shift.user_id === data.user.id && shift.close_at === null)) {
+    if (!currentShift) {
       setNotice("Start a shift first — use the Start shift button at the top.");
       return;
     }
@@ -397,8 +476,8 @@ function AppPage() {
     setNotice("");
     const receipt = { total: roundTotal, pay: payment, count: round.length };
     const occurredAt = Date.now();
-    const shiftId = currentShift?.id;
-    const sales = round.map((item) => ({
+    const shiftId = currentShift.id;
+    const sales: PendingSale[] = round.map((item) => ({
       drinkId: item.drinkId,
       size: item.size,
       quantity: item.quantity,
@@ -408,20 +487,54 @@ function AppPage() {
       round: roundId,
       operationId: item.operationId,
       occurredAt,
-      ...(shiftId ? { shiftId } : {}),
+      shiftId,
     }));
-    if (!navigator.onLine) {
-      await queueOffline(sales);
+    const clearRound = () => {
       setRound([]);
       setRoundId("");
-      setSaleCard({ kind: "offline", ...receipt });
-      setBusy(false);
+    };
+    if (!navigator.onLine) {
+      try {
+        const operations = await queueSales(sales);
+        clearRound();
+        if (operations.some((operation) => operation.status === "conflict")) {
+          setNotice(
+            "A sale needs review before it can sync. Open Offline transactions to review it.",
+          );
+          setQueueReviewOpen(true);
+        } else {
+          setSaleCard({ kind: "offline", ...receipt });
+        }
+      } catch {
+        setNotice("This device could not save the sale. Keep this screen open and retry.");
+      } finally {
+        setBusy(false);
+      }
       return;
     }
     try {
-      for (const sale of sales) await recordSaleFn({ data: sale });
-      setRound([]);
-      setRoundId("");
+      for (let index = 0; index < sales.length; index += 1) {
+        const sale = sales[index];
+        if (!sale) continue;
+        const result = await runOffline(data, "sale", sale, recordSaleFn);
+        if (result.status !== "synced") {
+          // The current operation is already durable after a network failure.
+          // Queue only this sale and the unsent remainder, never earlier acks.
+          const operations = await queueSales(sales.slice(index));
+          clearRound();
+          if (
+            result.status === "conflict" ||
+            operations.some((operation) => operation.status === "conflict")
+          ) {
+            setNotice("A sale needs review before replay can continue.");
+            setQueueReviewOpen(true);
+          } else {
+            setSaleCard({ kind: "offline", ...receipt });
+          }
+          return;
+        }
+      }
+      clearRound();
       setCustomer("");
       setDebtPhone("");
       await refresh();
@@ -429,14 +542,15 @@ function AppPage() {
     } catch (error) {
       if (!navigator.onLine) {
         try {
-          await queueOffline(sales);
-          setRound([]);
-          setRoundId("");
+          await queueSales(sales);
+          clearRound();
           setSaleCard({ kind: "offline", ...receipt });
         } catch {
           setNotice("This device could not save the sale. Keep this screen open and retry.");
         }
       } else {
+        // Keep the round visible for correction. Already confirmed sale IDs
+        // are idempotent if the operator retries the same round.
         setNotice(error instanceof Error ? error.message : "Could not record this sale.");
       }
     } finally {
@@ -486,13 +600,17 @@ function AppPage() {
   }
 
   const role = data.role === "owner" ? "owner" : "staff";
-  const subscriptionStatus = data.subscription
-    ? getSubscriptionStatus(
-        data.subscription.trial_ends_at,
-        data.subscription.current_period_end,
-        Date.now(),
-      )
-    : "suspended";
+  const subscriptionAccess =
+    data.subscriptionAccess ??
+    (data.subscription
+      ? getSubscriptionAccess(
+          data.subscription.trial_ends_at,
+          data.subscription.current_period_end,
+          Date.now(),
+          data.subscription.status,
+        )
+      : null);
+  const subscriptionStatus = subscriptionAccess?.status ?? "suspended";
   const visibleTabs = role === "owner" ? tabItems : tabItems.filter((item) => item.id !== "owner");
   const initials = (data.profile.full_name || data.user.email || "Kaunta")
     .split(/\s+/)
@@ -599,24 +717,35 @@ function AppPage() {
     }
     setBusy(true);
     try {
-      await setShiftFn({
-        data: {
+      const operationId = crypto.randomUUID();
+      const execution = await runOffline(
+        data,
+        "shift",
+        {
           action: "close",
           id: currentShift.id,
           cash: countedCash,
           mpesa: countedMpesa,
           debt: countedDebt,
-          counts: varianceNote.trim() ? { variance_note: varianceNote.trim() } : {},
+          counts: {
+            ...(varianceNote.trim() ? { variance_note: varianceNote.trim() } : {}),
+            operation_id: operationId,
+          },
+          operationId,
+          occurredAt: Date.now(),
         },
-      });
+        setShiftFn,
+      );
       setCloseShiftOpen(false);
       setCloseExpected(null);
       setVarianceNote("");
       setCloseCash("");
       setCloseMpesa("");
       setCloseDebt("");
-      await refresh();
-      setNotice("Shift closed with the counted till totals.");
+      if (execution.status === "synced") await refresh();
+      else await refreshQueue();
+      setNotice(offlineResultMessage(execution, "Shift closed with the counted till totals."));
+      if (execution.status === "conflict") setQueueReviewOpen(true);
     } catch (error) {
       // The server computes its own expected totals (a sale may have landed
       // between pre-fill and submit) — if it demands an explanation, reveal
@@ -635,19 +764,41 @@ function AppPage() {
     setBusy(true);
     setNotice("");
     try {
-      let result = (await setShiftFn({
-        data: {
+      const operationId = crypto.randomUUID();
+      const execution = await runOffline(
+        data,
+        "shift",
+        {
           action: "count",
           id: currentShift.id,
           cash: Number(closeCash) || 0,
           mpesa: Number(closeMpesa) || 0,
           debt: Number(closeDebt) || 0,
           counts: {
-            operation_id: crypto.randomUUID(),
+            operation_id: operationId,
             reason: varianceNote.trim() || "Physical count",
           },
+          operationId,
+          occurredAt: Date.now(),
         },
-      })) as {
+        setShiftFn,
+      );
+      setExpectedSettled(true);
+      setNoteShown(false);
+      setStaffCountSaved(true);
+      if (execution.status !== "synced") {
+        setCloseExpected(null);
+        await refreshQueue();
+        setNotice(
+          offlineResultMessage(
+            execution,
+            "Count saved. Expected totals will be available after it syncs.",
+          ),
+        );
+        if (execution.status === "conflict") setQueueReviewOpen(true);
+        return;
+      }
+      let result = execution.result as {
         expected_cash?: number;
         expected_mpesa?: number;
         expected_debt?: number;
@@ -665,9 +816,6 @@ function AppPage() {
         till: Number(result.till_restocks ?? 0),
         owner: Number(result.owner_cash ?? 0),
       });
-      setExpectedSettled(true);
-      setNoteShown(false);
-      setStaffCountSaved(true);
       setNotice("Count saved. Expected totals are now available for review.");
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Could not save the count.");
@@ -677,30 +825,51 @@ function AppPage() {
   }
 
   async function openShift() {
+    if (
+      !currentShift &&
+      (subscriptionStatus === "suspended" || subscriptionStatus === "shifts_blocked")
+    ) {
+      setNotice("New shifts are paused until the subscription is renewed.");
+      setStartShiftOpen(false);
+      return;
+    }
     setBusy(true);
     try {
       const floatAmount = Math.max(0, Number(openFloat) || 0);
       const mpesaAmount = Math.max(0, Number(openMpesa) || 0);
-      await setShiftFn({
-        data: {
+      const operationId = crypto.randomUUID();
+      const clientShiftId = crypto.randomUUID();
+      const execution = await runOffline(
+        data,
+        "shift",
+        {
           action: "open",
           counts: {
             cash: floatAmount,
             mpesa: mpesaAmount,
             // Legacy bars use this field; Phase 2 uses the physical cash count.
             open_float: floatAmount,
+            client_shift_id: clientShiftId,
           },
+          operationId,
+          occurredAt: Date.now(),
         },
-      });
+        setShiftFn,
+      );
       setOpenFloat("");
       setOpenMpesa("");
       setStartShiftOpen(false);
-      await refresh();
+      if (execution.status === "synced") await refresh();
+      else await refreshQueue();
       setNotice(
-        floatAmount > 0 || mpesaAmount > 0
-          ? `Shift opened with Cash ${formatKes(floatAmount)} and M-Pesa ${formatKes(mpesaAmount)}.`
-          : "Shift opened with a zero opening count.",
+        offlineResultMessage(
+          execution,
+          floatAmount > 0 || mpesaAmount > 0
+            ? `Shift opened with Cash ${formatKes(floatAmount)} and M-Pesa ${formatKes(mpesaAmount)}.`
+            : "Shift opened with a zero opening count.",
+        ),
       );
+      if (execution.status === "conflict") setQueueReviewOpen(true);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Could not open the shift.");
     } finally {
@@ -724,6 +893,10 @@ function AppPage() {
           <button
             type="button"
             className={`shift-chip${currentShift ? "" : " closed"}`}
+            disabled={
+              !currentShift &&
+              (subscriptionStatus === "suspended" || subscriptionStatus === "shifts_blocked")
+            }
             onClick={() => (currentShift ? beginCloseShift() : setStartShiftOpen(true))}
             title={
               currentShift
@@ -751,13 +924,15 @@ function AppPage() {
           <span
             className={`status-chip${online ? " online" : " warn"}`}
             title={
-              pendingSales.length > 0 ? `${pendingSales.length} sales waiting to sync` : undefined
+              pendingOperations.length > 0
+                ? `${pendingOperations.length} transactions waiting to sync`
+                : undefined
             }
           >
             {online ? <Wifi size={13} /> : <CloudOff size={13} />}
             <span className="sync-text">
               {online ? "Online" : "Offline"}
-              {pendingSales.length > 0 ? ` · ${pendingSales.length} queued` : ""}
+              {pendingOperations.length > 0 ? ` · ${pendingOperations.length} queued` : ""}
             </span>
           </span>
           <DropdownMenu>
@@ -828,19 +1003,44 @@ function AppPage() {
           {subscriptionStatus === "suspended" && (
             <div className="banner-line banner-danger mt-3">
               <CreditCard size={16} />
+              <span>New sales and shifts are paused until a prepaid package is approved.</span>
+            </div>
+          )}
+          {subscriptionStatus === "grace" && (
+            <div className="banner-line mt-3">
+              <CreditCard size={16} />
+              <span>Grace period: renew your prepaid package before owner reports lock.</span>
+            </div>
+          )}
+          {subscriptionStatus === "owner_locked" && (
+            <div className="banner-line banner-danger mt-3">
+              <CreditCard size={16} />
               <span>
-                New sales are paused until the subscription is renewed. Your saved ledger is still
-                here.
+                Owner reports are locked. Sales in an existing open shift remain available.
               </span>
             </div>
           )}
-          {pendingSales.length > 0 && (
+          {subscriptionStatus === "shifts_blocked" && (
+            <div className="banner-line banner-danger mt-3">
+              <CreditCard size={16} />
+              <span>New shifts are paused. Sales in an existing open shift remain available.</span>
+            </div>
+          )}
+          {pendingOperations.length > 0 && (
             <div className="banner-line mt-3">
               <CloudOff size={16} />
               <span>
-                {pendingSales.length} sale{pendingSales.length === 1 ? "" : "s"} still waiting to
-                sync from this device.
+                {pendingOperations.length} transaction
+                {pendingOperations.length === 1 ? "" : "s"} still waiting to sync from this device.
               </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setQueueReviewOpen(true)}
+              >
+                Review
+              </Button>
             </div>
           )}
 
@@ -1160,11 +1360,11 @@ function AppPage() {
           </Dialog>
 
           {activeTab === "overview" && (
-            <OverviewView data={data} salesToday={salesToday} onNavigate={navTo} />
+            <OverviewView data={screenData} salesToday={salesToday} onNavigate={navTo} />
           )}
           {activeTab === "counter" && (
             <CounterView
-              data={data}
+              data={screenData}
               role={role}
               round={round}
               setRound={setRound}
@@ -1182,11 +1382,11 @@ function AppPage() {
               onRefresh={refresh}
             />
           )}
-          {activeTab === "stock" && <StockView data={data} role={role} onRefresh={refresh} />}
-          {activeTab === "debts" && <DebtsView data={data} onRefresh={refresh} />}
-          {activeTab === "history" && <HistoryView data={data} onRefresh={refresh} />}
+          {activeTab === "stock" && <StockView data={screenData} role={role} onRefresh={refresh} />}
+          {activeTab === "debts" && <DebtsView data={screenData} onRefresh={refresh} />}
+          {activeTab === "history" && <HistoryView data={screenData} onRefresh={refresh} />}
           {activeTab === "owner" && role === "owner" && (
-            <OwnerDesk data={data} onRefresh={refresh} />
+            <OwnerDesk data={screenData} onRefresh={refresh} />
           )}
         </main>
       </div>
@@ -1209,6 +1409,16 @@ function AppPage() {
             );
           })}
       </nav>
+
+      <OfflineQueueDialog
+        open={queueReviewOpen}
+        onOpenChange={setQueueReviewOpen}
+        operations={pendingOperations}
+        busy={queueBusy}
+        onSync={runQueueSync}
+        onRetry={retryQueuedOperation}
+        onDiscard={discardQueuedOperation}
+      />
     </div>
   );
 }
@@ -1223,15 +1433,13 @@ function SetupAccount({
   profileName: string;
   busy: boolean;
   notice: string;
-  onMakeBar: (name: string, plan: "small" | "club", payMode: "manual" | "stk") => Promise<void>;
+  onMakeBar: (name: string) => Promise<void>;
   onJoinBar: (code: string, name: string, phone: string) => Promise<void>;
 }) {
   const [tab, setTab] = useState<"owner" | "staff">("owner");
   const [name, setName] = useState(profileName);
   const [code, setCode] = useState("");
   const [phone, setPhone] = useState("");
-  const [plan, setPlan] = useState<"small" | "club">("small");
-  const [payMode, setPayMode] = useState<"manual" | "stk">("manual");
   return (
     <main className="page-shell max-w-2xl py-12">
       <div className="brand-lockup">
@@ -1260,7 +1468,7 @@ function SetupAccount({
               className="form-fields"
               onSubmit={(event) => {
                 event.preventDefault();
-                void onMakeBar(name, plan, payMode);
+                void onMakeBar(name);
               }}
             >
               <Field label="Bar name">
@@ -1271,32 +1479,7 @@ function SetupAccount({
                   maxLength={60}
                 />
               </Field>
-              <Field label="Monthly plan">
-                <Select value={plan} onValueChange={(value) => setPlan(value as "small" | "club")}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="small">Small bar · KES 999/month</SelectItem>
-                    <SelectItem value="club">Club · KES 1,999/month</SelectItem>
-                  </SelectContent>
-                </Select>
-              </Field>
-              <Field label="Payment preference">
-                <Select
-                  value={payMode}
-                  onValueChange={(value) => setPayMode(value as "manual" | "stk")}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="manual">Pay Bill + code</SelectItem>
-                    <SelectItem value="stk">M-Pesa prompt</SelectItem>
-                  </SelectContent>
-                </Select>
-              </Field>
-              <p className="field-help">Your seven-day trial starts when the bar is created.</p>
+              <p className="field-help">Choose a prepaid package after creating your bar.</p>
               {notice && (
                 <p className="inline-message" role="status">
                   {notice}

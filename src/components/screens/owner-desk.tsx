@@ -31,8 +31,7 @@ import {
 } from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
 import {
-  changePlan,
-  confirmManualPayment,
+  createManualPaymentRequest,
   getPaymentInfo,
   getSalesReport,
   regenerateJoinCode,
@@ -44,9 +43,10 @@ import {
 } from "@/lib/kaunta.functions";
 import {
   formatKes,
-  getSubscriptionStatus,
+  getSubscriptionAccess,
   normalizeKenyanPhone,
   stockUnits,
+  type SubscriptionPackage,
 } from "@/lib/kaunta.rules";
 import {
   type Dashboard,
@@ -58,6 +58,7 @@ import {
   summarizeSales,
   EmptyNote,
 } from "./shared";
+import { runOffline, offlineResultMessage } from "@/lib/kaunta.offline.execution";
 import { VarianceChip } from "./stock";
 import { MoneyStatementPanel } from "./money";
 import { OwnerShiftPanel } from "./owner-shifts";
@@ -81,11 +82,10 @@ export function OwnerDesk({
   onRefresh: () => Promise<void>;
 }) {
   const staffFn = useServerFn(saveStaff);
-  const planFn = useServerFn(changePlan);
   const renameBarFn = useServerFn(renameBar);
   const paymentInfoFn = useServerFn(getPaymentInfo);
   const stkFn = useServerFn(requestStkPayment);
-  const manualPaymentFn = useServerFn(confirmManualPayment);
+  const manualPaymentFn = useServerFn(createManualPaymentRequest);
   const updateProfileFn = useServerFn(updateAccountProfile);
   const regenerateCodeFn = useServerFn(regenerateJoinCode);
   const newDayFn = useServerFn(startNewDay);
@@ -97,25 +97,16 @@ export function OwnerDesk({
   const [staffPasscode, setStaffPasscode] = useState("");
   // Roster row whose passcode the owner has toggled visible.
   const [revealedStaffId, setRevealedStaffId] = useState<string | null>(null);
-  // Prefer the saved subscription; otherwise fall back to the plan chosen on
-  // the landing-page signup form (stored in account metadata).
-  const initialPlan: "small" | "club" =
-    data.subscription?.plan === "club" || (!data.subscription && data.signupPlan === "club")
-      ? "club"
-      : "small";
-  const initialPayMode: "manual" | "stk" =
-    data.subscription?.pay_mode === "stk" || (!data.subscription && data.signupPayMode === "stk")
-      ? "stk"
-      : "manual";
-  const [plan, setPlan] = useState<"small" | "club">(initialPlan);
-  const [payMode, setPayMode] = useState<"manual" | "stk">(initialPayMode);
+  const [packageId, setPackageId] = useState("");
+  const [payMode, setPayMode] = useState<"manual" | "stk">("manual");
+  const [stkRecoveryRequired, setStkRecoveryRequired] = useState(false);
   const [manualRef, setManualRef] = useState("");
   const [mpesaPhone, setMpesaPhone] = useState(data.profile.phone);
   const [paymentInfo, setPaymentInfo] = useState<{
-    price: number;
     paybill: string;
     account: string;
-    mode: string;
+    packages: SubscriptionPackage[];
+    stkEnabled: boolean;
   } | null>(null);
   const [profileName, setProfileName] = useState(data.profile.full_name);
   const [profilePhone, setProfilePhone] = useState(data.profile.phone);
@@ -129,6 +120,30 @@ export function OwnerDesk({
     new Date(today.getTime() - 6 * 86400000).toISOString().slice(0, 10),
   );
   const [dateTo, setDateTo] = useState(today.toISOString().slice(0, 10));
+
+  const subscriptionAccess =
+    data.subscriptionAccess ??
+    (data.subscription
+      ? getSubscriptionAccess(
+          data.subscription.trial_ends_at,
+          data.subscription.current_period_end,
+          Date.now(),
+          data.subscription.status,
+        )
+      : null);
+  // Missing access is not permission to use the desk. Payment renewal and
+  // settings remain available, but operational sections fail closed.
+  const ownerDeskLocked = subscriptionAccess?.owner_locked !== false;
+
+  useEffect(() => {
+    if (ownerDeskLocked && activeSection !== "money" && activeSection !== "settings") {
+      setActiveSection("money");
+    }
+  }, [activeSection, ownerDeskLocked]);
+
+  const activePackageId = packageId || paymentInfo?.packages[0]?.id || "";
+  const selectedPackage =
+    paymentInfo?.packages.find((item) => item.id === activePackageId) ?? paymentInfo?.packages[0];
 
   useEffect(() => {
     void paymentInfoFn()
@@ -179,32 +194,52 @@ export function OwnerDesk({
     }
   }
 
-  async function savePlan(event: FormEvent<HTMLFormElement>) {
+  async function submitManualPayment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!activePackageId) {
+      setMessage("Choose a prepaid package first.");
+      return;
+    }
     setBusy(true);
     setMessage("");
     try {
-      await planFn({ data: { plan, payMode } });
-      setMessage("Subscription preference saved.");
+      const result = await manualPaymentFn({
+        data: { packageId: activePackageId, reference: manualRef },
+      });
+      setManualRef("");
+      setMessage(
+        result["already"] === true
+          ? "This payment request is already recorded. An administrator will review it."
+          : "Payment request sent. It is pending administrator approval.",
+      );
       await onRefresh();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not save the plan.");
+      setMessage(error instanceof Error ? error.message : "Could not create the payment request.");
     } finally {
       setBusy(false);
     }
   }
 
-  async function confirmPayment(event: FormEvent<HTMLFormElement>) {
+  async function sendStkPayment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!activePackageId) {
+      setMessage("Choose a prepaid package first.");
+      return;
+    }
     setBusy(true);
     setMessage("");
     try {
-      await manualPaymentFn({ data: { reference: manualRef } });
-      setManualRef("");
-      setMessage("Payment recorded. The next 30 days are active.");
+      await stkFn({ data: { packageId: activePackageId, phone: mpesaPhone } });
+      setStkRecoveryRequired(false);
+      setMessage("M-Pesa prompt sent. Wait for the confirmed payment.");
       await onRefresh();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not confirm payment.");
+      const message = error instanceof Error ? error.message : "Could not send the prompt.";
+      setStkRecoveryRequired(
+        message.includes("remains pending; contact an administrator") ||
+          message.includes("checkout reference could not be saved"),
+      );
+      setMessage(message);
     } finally {
       setBusy(false);
     }
@@ -212,6 +247,10 @@ export function OwnerDesk({
 
   async function runReport(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (ownerDeskLocked) {
+      setMessage("Owner reports are locked until the subscription is renewed.");
+      return;
+    }
     setBusy(true);
     setMessage("");
     try {
@@ -353,6 +392,7 @@ export function OwnerDesk({
               type="button"
               variant={activeSection === item.id ? "secondary" : "ghost"}
               aria-pressed={activeSection === item.id}
+              disabled={ownerDeskLocked && item.id !== "money" && item.id !== "settings"}
               onClick={() => setActiveSection(item.id)}
             >
               <Icon size={15} />
@@ -361,12 +401,20 @@ export function OwnerDesk({
           );
         })}
       </div>
+      {ownerDeskLocked && (
+        <div className="banner-line banner-danger mb-4">
+          <CreditCard size={16} />
+          <span>
+            Owner reports and desk tools are locked. Renew a package in Money to restore them.
+          </span>
+        </div>
+      )}
       {message && (
         <p className="inline-message success mb-4" role="status">
           {message}
         </p>
       )}
-      {activeSection === "today" && (
+      {activeSection === "today" && !ownerDeskLocked && (
         <section className="owner-pane">
           <div className="metric-grid section-first">
             <Metric
@@ -486,7 +534,7 @@ export function OwnerDesk({
         </section>
       )}
 
-      {activeSection === "stock" && (
+      {activeSection === "stock" && !ownerDeskLocked && (
         <section className="owner-pane">
           <div className="metric-grid metrics-three section-first">
             <Metric label="Products" value={String(data.drinks.length)} note="In the ledger" />
@@ -571,7 +619,7 @@ export function OwnerDesk({
         </section>
       )}
 
-      {activeSection === "staff" && (
+      {activeSection === "staff" && !ownerDeskLocked && (
         <section className="owner-pane">
           <div className="content-columns">
             <section>
@@ -800,159 +848,170 @@ export function OwnerDesk({
 
       {activeSection === "money" && (
         <div className="owner-pane">
-          <MoneyStatementPanel data={data} />
+          {!ownerDeskLocked && <MoneyStatementPanel data={data} />}
           <div className="content-columns">
-            <section>
-              <div className="section-block section-first">
-                <div className="section-head">
-                  <div>
-                    <h2>Seven-day report</h2>
-                    <p>Filter, copy, or download recorded sales</p>
+            {!ownerDeskLocked && (
+              <section>
+                <div className="section-block section-first">
+                  <div className="section-head">
+                    <div>
+                      <h2>Seven-day report</h2>
+                      <p>Filter, copy, or download recorded sales</p>
+                    </div>
+                    <BookOpen size={18} />
                   </div>
-                  <BookOpen size={18} />
+                  <form className="form-grid" onSubmit={runReport}>
+                    <Field label="From">
+                      <Input
+                        type="date"
+                        value={dateFrom}
+                        onChange={(event) => setDateFrom(event.target.value)}
+                      />
+                    </Field>
+                    <Field label="To">
+                      <Input
+                        type="date"
+                        value={dateTo}
+                        onChange={(event) => setDateTo(event.target.value)}
+                      />
+                    </Field>
+                    <div className="wide button-row">
+                      <Button type="submit" variant="outline" disabled={busy}>
+                        <RefreshCw size={14} />
+                        Load report
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        disabled={reportRows.length === 0}
+                        onClick={downloadReport}
+                      >
+                        <ArrowDownToLine size={14} />
+                        Download CSV
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        disabled={reportRows.length === 0}
+                        onClick={() =>
+                          void navigator.clipboard.writeText(
+                            `Kaunta report ${dateFrom} to ${dateTo}\nCash ${formatKes(reportTotals.cash)} · M-Pesa ${formatKes(reportTotals.mpesa)} · Debt ${formatKes(reportTotals.deni)} · Owner takes ${formatKes(reportOwnerTakes)}`,
+                          )
+                        }
+                      >
+                        <Copy size={14} />
+                        Copy totals
+                      </Button>
+                    </div>
+                  </form>
+                  {reportRows.length > 0 && (
+                    <div className="metric-grid mt-3">
+                      <Metric
+                        label="Cash"
+                        value={formatKes(reportTotals.cash)}
+                        note="Selected range"
+                      />
+                      <Metric
+                        label="M-Pesa"
+                        value={formatKes(reportTotals.mpesa)}
+                        note="Selected range"
+                      />
+                      <Metric
+                        label="Debt"
+                        value={formatKes(reportTotals.deni)}
+                        note="Selected range"
+                      />
+                      <Metric
+                        label="Owner takes"
+                        value={formatKes(reportOwnerTakes)}
+                        note="Selected range"
+                      />
+                      <Metric
+                        label="Sales"
+                        value={String(reportRows.filter((sale) => sale.price > 0).length)}
+                        note="Selected range"
+                      />
+                      <Metric
+                        label="Stock cost"
+                        value={formatKes(reportProfit.cost)}
+                        note="Cost of what sold"
+                      />
+                      <Metric
+                        label="Profit"
+                        value={formatKes(reportProfit.profit)}
+                        note={
+                          reportProfit.uncosted > 0
+                            ? `${reportProfit.uncosted} sale${reportProfit.uncosted === 1 ? "" : "s"} missing buying price`
+                            : "Revenue after stock cost"
+                        }
+                      />
+                    </div>
+                  )}
+                  {reportRows.length > 0 && (
+                    <div className="banner-line mt-3">
+                      <BookOpen size={15} />
+                      <span>
+                        From {dateFrom} to {dateTo}:{" "}
+                        {reportRows.filter((sale) => sale.price > 0 && sale.pay !== "owner").length}{" "}
+                        sales, {formatKes(reportTotals.cash + reportTotals.mpesa)} collected,{" "}
+                        {formatKes(reportTotals.deni)} added to customer debt, {reportReturns}{" "}
+                        returns, {reportRestocks} restocks, {reportWaste} stock losses,{" "}
+                        {reportCounts} shelf counts, {formatKes(reportOwnerTakes)} in owner takes,
+                        and {formatKes(reportProfit.profit)} profit after stock cost.
+                      </span>
+                    </div>
+                  )}
                 </div>
-                <form className="form-grid" onSubmit={runReport}>
-                  <Field label="From">
-                    <Input
-                      type="date"
-                      value={dateFrom}
-                      onChange={(event) => setDateFrom(event.target.value)}
-                    />
-                  </Field>
-                  <Field label="To">
-                    <Input
-                      type="date"
-                      value={dateTo}
-                      onChange={(event) => setDateTo(event.target.value)}
-                    />
-                  </Field>
-                  <div className="wide button-row">
-                    <Button type="submit" variant="outline" disabled={busy}>
-                      <RefreshCw size={14} />
-                      Load report
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      disabled={reportRows.length === 0}
-                      onClick={downloadReport}
-                    >
-                      <ArrowDownToLine size={14} />
-                      Download CSV
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      disabled={reportRows.length === 0}
-                      onClick={() =>
-                        void navigator.clipboard.writeText(
-                          `Kaunta report ${dateFrom} to ${dateTo}\nCash ${formatKes(reportTotals.cash)} · M-Pesa ${formatKes(reportTotals.mpesa)} · Debt ${formatKes(reportTotals.deni)} · Owner takes ${formatKes(reportOwnerTakes)}`,
-                        )
-                      }
-                    >
-                      <Copy size={14} />
-                      Copy totals
-                    </Button>
-                  </div>
-                </form>
-                {reportRows.length > 0 && (
-                  <div className="metric-grid mt-3">
-                    <Metric
-                      label="Cash"
-                      value={formatKes(reportTotals.cash)}
-                      note="Selected range"
-                    />
-                    <Metric
-                      label="M-Pesa"
-                      value={formatKes(reportTotals.mpesa)}
-                      note="Selected range"
-                    />
-                    <Metric
-                      label="Debt"
-                      value={formatKes(reportTotals.deni)}
-                      note="Selected range"
-                    />
-                    <Metric
-                      label="Owner takes"
-                      value={formatKes(reportOwnerTakes)}
-                      note="Selected range"
-                    />
-                    <Metric
-                      label="Sales"
-                      value={String(reportRows.filter((sale) => sale.price > 0).length)}
-                      note="Selected range"
-                    />
-                    <Metric
-                      label="Stock cost"
-                      value={formatKes(reportProfit.cost)}
-                      note="Cost of what sold"
-                    />
-                    <Metric
-                      label="Profit"
-                      value={formatKes(reportProfit.profit)}
-                      note={
-                        reportProfit.uncosted > 0
-                          ? `${reportProfit.uncosted} sale${reportProfit.uncosted === 1 ? "" : "s"} missing buying price`
-                          : "Revenue after stock cost"
-                      }
-                    />
-                  </div>
-                )}
-                {reportRows.length > 0 && (
-                  <div className="banner-line mt-3">
-                    <BookOpen size={15} />
-                    <span>
-                      From {dateFrom} to {dateTo}:{" "}
-                      {reportRows.filter((sale) => sale.price > 0 && sale.pay !== "owner").length}{" "}
-                      sales, {formatKes(reportTotals.cash + reportTotals.mpesa)} collected,{" "}
-                      {formatKes(reportTotals.deni)} added to customer debt, {reportReturns}{" "}
-                      returns, {reportRestocks} restocks, {reportWaste} stock losses, {reportCounts}{" "}
-                      shelf counts, {formatKes(reportOwnerTakes)} in owner takes, and{" "}
-                      {formatKes(reportProfit.profit)} profit after stock cost.
-                    </span>
-                  </div>
-                )}
-              </div>
-            </section>
+              </section>
+            )}
             <section>
               <div className="section-block section-first">
                 <div className="section-head">
                   <div>
-                    <h2>Subscription</h2>
-                    <p>Trial, plan, and M-Pesa renewal</p>
+                    <h2>Prepaid subscription</h2>
+                    <p>Choose a package, then pay or request admin review</p>
                   </div>
                   <CreditCard size={18} />
                 </div>
                 <p className="price-highlight">
-                  {formatKes(paymentInfo?.price ?? (data.subscription?.price_cents ?? 0) / 100)}
-                  <span className="metric-note"> / month</span>
+                  {selectedPackage ? formatKes(selectedPackage.amount_ksh) : "Choose a package"}
+                  {selectedPackage && (
+                    <span className="metric-note">
+                      {" "}
+                      / {selectedPackage.days} day{selectedPackage.days === 1 ? "" : "s"}
+                    </span>
+                  )}
                 </p>
                 <p className="supporting-copy mt-2">
-                  Status:{" "}
-                  {data.subscription
-                    ? getSubscriptionStatus(
-                        data.subscription.trial_ends_at,
-                        data.subscription.current_period_end,
-                        Date.now(),
-                      )
-                    : "not set"}
+                  Status: {subscriptionAccess?.status.replaceAll("_", " ") ?? "suspended"}
                 </p>
-                <form className="form-fields" onSubmit={savePlan}>
-                  <Field label="Plan">
-                    <Select
-                      value={plan}
-                      onValueChange={(value) => setPlan(value as "small" | "club")}
-                    >
+                {subscriptionAccess && subscriptionAccess.end > 0 && (
+                  <p className="field-help">
+                    Current access ends {new Date(subscriptionAccess.end).toLocaleString("en-KE")}.
+                  </p>
+                )}
+                {subscriptionAccess?.owner_locked && (
+                  <div className="banner-line banner-danger mt-3">
+                    <CreditCard size={16} />
+                    <span>Owner reports are locked. Renew a package to restore them.</span>
+                  </div>
+                )}
+                <div className="form-fields mt-3">
+                  <Field label="Prepaid package">
+                    <Select value={activePackageId} onValueChange={setPackageId}>
                       <SelectTrigger>
-                        <SelectValue />
+                        <SelectValue placeholder="Loading packages…" />
                       </SelectTrigger>
                       <SelectContent>
-                        <SelectItem value="small">Small bar · KES 999</SelectItem>
-                        <SelectItem value="club">Club · KES 1,999</SelectItem>
+                        {paymentInfo?.packages.map((item) => (
+                          <SelectItem key={item.id} value={item.id}>
+                            {item.label} · {formatKes(item.amount_ksh)}
+                          </SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
                   </Field>
-                  <Field label="Renewal method">
+                  <Field label="Payment method">
                     <Select
                       value={payMode}
                       onValueChange={(value) => setPayMode(value as "manual" | "stk")}
@@ -962,71 +1021,65 @@ export function OwnerDesk({
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="manual">Pay Bill + code</SelectItem>
-                        <SelectItem value="stk">M-Pesa prompt</SelectItem>
+                        {paymentInfo?.stkEnabled && (
+                          <SelectItem value="stk">M-Pesa prompt</SelectItem>
+                        )}
                       </SelectContent>
                     </Select>
                   </Field>
-                  <Button type="submit" variant="outline" disabled={busy}>
-                    Save preference
-                  </Button>
-                </form>
-                {payMode === "stk" && (
+                </div>
+                {payMode === "stk" && paymentInfo?.stkEnabled ? (
                   <div className="section-block">
-                    <form
-                      className="form-fields"
-                      onSubmit={async (event) => {
-                        event.preventDefault();
-                        setBusy(true);
-                        try {
-                          await stkFn({ data: { phone: mpesaPhone } });
-                          setMessage("M-Pesa prompt sent. Confirm it on your phone.");
-                        } catch (error) {
-                          setMessage(
-                            error instanceof Error ? error.message : "Could not send the prompt.",
-                          );
-                        } finally {
-                          setBusy(false);
-                        }
-                      }}
-                    >
+                    <form className="form-fields" onSubmit={sendStkPayment}>
                       <Field label="Owner’s M-Pesa phone">
                         <Input
                           type="tel"
                           value={mpesaPhone}
                           onChange={(event) => setMpesaPhone(event.target.value)}
                           placeholder="07xx xxx xxx"
+                          required
                         />
                       </Field>
-                      <Button disabled={busy}>
+                      <Button disabled={busy || !selectedPackage || stkRecoveryRequired}>
                         <CreditCard size={14} />
                         Send M-Pesa prompt
                       </Button>
                     </form>
+                    {stkRecoveryRequired && (
+                      <p className="field-help mt-2" role="alert">
+                        A previous M-Pesa response is uncertain. Use Pay Bill while an administrator
+                        reconciles the pending payment.
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="section-block">
+                    <p className="metric-label">Pay Bill + code</p>
+                    <p className="supporting-copy mt-2">
+                      Pay{" "}
+                      {selectedPackage
+                        ? formatKes(selectedPackage.amount_ksh)
+                        : "the selected package"}{" "}
+                      to Pay Bill {paymentInfo?.paybill || "not configured"}, account{" "}
+                      <strong>{paymentInfo?.account || data.bar?.slug}</strong>, then submit the
+                      transaction code for administrator review.
+                    </p>
+                    <form className="form-fields" onSubmit={submitManualPayment}>
+                      <Field label="M-Pesa transaction code">
+                        <Input
+                          value={manualRef}
+                          onChange={(event) => setManualRef(event.target.value.toUpperCase())}
+                          maxLength={40}
+                          required
+                        />
+                      </Field>
+                      <Button type="submit" variant="outline" disabled={busy || !selectedPackage}>
+                        Request admin approval
+                      </Button>
+                    </form>
+                    <p className="field-help">Owners cannot approve their own payment.</p>
                   </div>
                 )}
-                <div className="section-block">
-                  <p className="metric-label">Pay Bill + code</p>
-                  <p className="supporting-copy mt-2">
-                    Pay{" "}
-                    {formatKes(paymentInfo?.price ?? (data.subscription?.price_cents ?? 0) / 100)}{" "}
-                    to Pay Bill {paymentInfo?.paybill || "your Pay Bill"}, account{" "}
-                    <strong>{paymentInfo?.account || data.bar?.slug}</strong>, then enter the
-                    transaction code.
-                  </p>
-                  <form className="form-fields" onSubmit={confirmPayment}>
-                    <Field label="M-Pesa transaction code">
-                      <Input
-                        value={manualRef}
-                        onChange={(event) => setManualRef(event.target.value.toUpperCase())}
-                        maxLength={40}
-                        required
-                      />
-                    </Field>
-                    <Button type="submit" variant="outline" disabled={busy}>
-                      Confirm payment
-                    </Button>
-                  </form>
-                </div>
                 {data.payments.length > 0 && (
                   <div className="data-list">
                     {data.payments.slice(0, 5).map((item) => (
@@ -1036,8 +1089,10 @@ export function OwnerDesk({
                             {item.status === "paid"
                               ? "Paid"
                               : item.status === "pending"
-                                ? "Pending"
-                                : "Failed"}
+                                ? "Pending approval"
+                                : item.status === "rejected"
+                                  ? "Rejected"
+                                  : "Failed"}
                           </strong>
                           <span>
                             {new Date(item.created_at).toLocaleDateString("en-KE")} ·{" "}
@@ -1073,7 +1128,7 @@ export function OwnerDesk({
                 maxLength={60}
               />
             </Field>
-            <Button type="submit" variant="outline" disabled={busy}>
+            <Button type="submit" variant="outline" disabled={busy || ownerDeskLocked}>
               Save bar name
             </Button>
           </form>
@@ -1114,13 +1169,19 @@ export function OwnerDesk({
           <div className="button-row mt-3">
             <Button
               variant="outline"
+              disabled={ownerDeskLocked}
               onClick={async () => {
                 if (!window.confirm("Start a new business day and reset the sold-today totals?"))
                   return;
                 try {
-                  await newDayFn();
-                  await onRefresh();
-                  setMessage("A new business day has started.");
+                  const execution = await runOffline(
+                    data,
+                    "new_day",
+                    { operationId: crypto.randomUUID(), occurredAt: Date.now() },
+                    async () => newDayFn(),
+                  );
+                  if (execution.status === "synced") await onRefresh();
+                  setMessage(offlineResultMessage(execution, "A new business day has started."));
                 } catch (error) {
                   setMessage(error instanceof Error ? error.message : "Could not start the day.");
                 }
@@ -1131,6 +1192,7 @@ export function OwnerDesk({
             </Button>
             <Button
               variant="outline"
+              disabled={ownerDeskLocked}
               onClick={async () => {
                 if (
                   !window.confirm(

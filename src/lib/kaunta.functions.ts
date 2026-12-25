@@ -1,9 +1,13 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { supabaseAdmin } from "@/integrations/supabase/client.server";
-import type { Database, Tables } from "@/integrations/supabase/types";
+import type { Database, Json, Tables } from "@/integrations/supabase/types";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { normalizeKenyanPhone } from "@/lib/kaunta.rules";
+import {
+  getSubscriptionAccess,
+  normalizeKenyanPhone,
+  normalizeMpesaPhone,
+} from "@/lib/kaunta.rules";
+import type { SubscriptionAccess, SubscriptionPackage } from "@/lib/kaunta.rules";
 import type { MoneyStatement } from "@/lib/kaunta.money";
 import {
   latestClosedRow,
@@ -15,6 +19,90 @@ import { z } from "zod";
 
 type Db = SupabaseClient<Database>;
 type ProfileRow = Tables<"profiles">;
+const emptyShiftRows: Tables<"shifts">[] = [];
+
+type RpcResponse = { data: unknown; error: { message: string } | null };
+
+/** Keep the service-role client out of the browser module graph. Every caller
+ * is a server handler; the import is lazy and creates no client at module load. */
+async function adminClient(): Promise<Db> {
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  return supabaseAdmin;
+}
+
+/** New prepaid RPCs are intentionally kept out of the generated database types
+ * until Supabase regenerates them. This small server-side adapter also keeps
+ * JSON results consistent across PostgREST versions. */
+async function callRpc(
+  client: unknown,
+  name: string,
+  params: Record<string, unknown> = {},
+): Promise<unknown> {
+  const rpc = (
+    client as {
+      rpc: (name: string, params: Record<string, unknown>) => Promise<RpcResponse>;
+    }
+  ).rpc;
+  const { data, error } = await rpc.call(client, name, params);
+  if (error) throw new Error(error.message);
+  return data;
+}
+
+function objectResult(value: unknown): Record<string, Json> {
+  if (typeof value === "string") {
+    try {
+      return objectResult(JSON.parse(value) as unknown);
+    } catch {
+      return {};
+    }
+  }
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, Json>)
+    : {};
+}
+
+function packageList(value: unknown): SubscriptionPackage[] {
+  let parsed = value;
+  if (typeof value === "string") {
+    try {
+      parsed = JSON.parse(value) as unknown;
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(parsed)) return [];
+  return parsed.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as Record<string, unknown>;
+    if (
+      typeof row["id"] !== "string" ||
+      typeof row["days"] !== "number" ||
+      typeof row["amount_ksh"] !== "number" ||
+      typeof row["label"] !== "string"
+    )
+      return [];
+    return [
+      { id: row["id"], days: row["days"], amount_ksh: row["amount_ksh"], label: row["label"] },
+    ];
+  });
+}
+
+function accessResult(value: unknown): SubscriptionAccess | null {
+  const row = objectResult(value);
+  if (
+    typeof row["status"] !== "string" ||
+    typeof row["owner_locked"] !== "boolean" ||
+    typeof row["shifts_blocked"] !== "boolean"
+  ) {
+    return null;
+  }
+  return {
+    end: typeof row["end"] === "number" ? row["end"] : 0,
+    status: row["status"] as SubscriptionAccess["status"],
+    owner_locked: row["owner_locked"],
+    shifts_blocked: row["shifts_blocked"],
+  };
+}
 
 async function getProfile(db: Db, userId: string): Promise<ProfileRow> {
   const { data, error } = await db.from("profiles").select("*").eq("id", userId).maybeSingle();
@@ -37,6 +125,14 @@ async function requireBarOwner(db: Db, userId: string) {
   const role = await getRole(db, userId);
   if (!profile.bar_id || role !== "owner") throw new Error("Owner access is required.");
   return { profile, barId: profile.bar_id };
+}
+
+/** Owner desk/reports lock after the grace window. Payment creation and
+ * payment-info deliberately use requireBarOwner instead so an owner can renew. */
+async function requireOwnerDesk(db: Db, userId: string) {
+  const result = await requireBarOwner(db, userId);
+  await callRpc(db, "assert_owner_subscription_access");
+  return result;
 }
 
 export const getDashboard = createServerFn({ method: "GET" })
@@ -64,12 +160,13 @@ export const getDashboard = createServerFn({ method: "GET" })
         role: null,
         bar: null,
         subscription: null,
+        subscriptionAccess: null,
         drinks: [],
         debts: [],
         recentSales: [],
         debtSales: [],
         staff: [],
-        shifts: [],
+        shifts: emptyShiftRows,
         restocks: [],
         waste: [],
         stocktakes: [],
@@ -87,12 +184,13 @@ export const getDashboard = createServerFn({ method: "GET" })
         role,
         bar: null,
         subscription: null,
+        subscriptionAccess: null,
         drinks: [],
         debts: [],
         recentSales: [],
         debtSales: [],
         staff: [],
-        shifts: [],
+        shifts: emptyShiftRows,
         restocks: [],
         waste: [],
         stocktakes: [],
@@ -107,7 +205,6 @@ export const getDashboard = createServerFn({ method: "GET" })
     const barId = profile.bar_id;
     const [
       barRes,
-      subscriptionRes,
       drinksRes,
       debtsRes,
       salesRes,
@@ -118,13 +215,11 @@ export const getDashboard = createServerFn({ method: "GET" })
       wasteRes,
       stocktakesRes,
       changesRes,
-      paymentsRes,
       announcementRes,
       handoverRes,
       debtSalesRes,
     ] = await Promise.all([
       context.supabase.from("bars").select("*").eq("id", barId).maybeSingle(),
-      context.supabase.from("subscriptions").select("*").eq("bar_id", barId).maybeSingle(),
       context.supabase.from("drinks").select("*").eq("bar_id", barId).order("name"),
       context.supabase
         .from("debts")
@@ -175,12 +270,6 @@ export const getDashboard = createServerFn({ method: "GET" })
         .order("seq", { ascending: false })
         .limit(120),
       context.supabase
-        .from("payments")
-        .select("*")
-        .eq("bar_id", barId)
-        .order("created_at", { ascending: false })
-        .limit(20),
-      context.supabase
         .from("announcements")
         .select("*")
         .is("bar_id", null)
@@ -199,6 +288,33 @@ export const getDashboard = createServerFn({ method: "GET" })
         .order("t", { ascending: false })
         .limit(500),
     ]);
+
+    // Staff must not even attempt owner-only subscription/payment reads. The
+    // access RPC derives the bar from auth.uid() and returns only expiry state.
+    const subscriptionRes =
+      role === "owner"
+        ? await context.supabase.from("subscriptions").select("*").eq("bar_id", barId).maybeSingle()
+        : { data: null, error: null };
+    const paymentsRes =
+      role === "owner"
+        ? await context.supabase
+            .from("payments")
+            .select("*")
+            .eq("bar_id", barId)
+            .order("created_at", { ascending: false })
+            .limit(20)
+        : { data: [], error: null };
+    let subscriptionAccess = await callRpc(context.supabase, "get_subscription_access")
+      .then(accessResult)
+      .catch(() => null);
+    if (!subscriptionAccess && subscriptionRes.data) {
+      subscriptionAccess = getSubscriptionAccess(
+        subscriptionRes.data.trial_ends_at,
+        subscriptionRes.data.current_period_end,
+        Date.now(),
+        subscriptionRes.data.status,
+      );
+    }
 
     const dataErrors = [
       barRes.error,
@@ -240,24 +356,13 @@ export const getDashboard = createServerFn({ method: "GET" })
       ? visibleHandover(handoverRes.data as unknown as Tables<"shifts">, isOwner)
       : visibleHandover(fallbackHandover, isOwner);
 
-    // Owners who picked a plan on the landing page before a subscription row
-    // exists: expose that signup choice so the owner desk can preselect it.
-    const signupMeta = authResult.user.user_metadata ?? {};
-    const signupPlan =
-      signupMeta["plan"] === "club" || signupMeta["plan"] === "small" ? signupMeta["plan"] : null;
-    const signupPayMode =
-      signupMeta["pay_mode"] === "stk" || signupMeta["pay_mode"] === "manual"
-        ? signupMeta["pay_mode"]
-        : null;
-
     return {
       user: { id: authResult.user.id, email: authResult.user.email ?? "" },
       profile,
       role,
       bar: barRes.data,
       subscription: subscriptionRes.data,
-      signupPlan,
-      signupPayMode,
+      subscriptionAccess,
       drinks: drinksRes.data ?? [],
       debts: debtsRes.data ?? [],
       recentSales: salesRes.data ?? [],
@@ -276,20 +381,10 @@ export const getDashboard = createServerFn({ method: "GET" })
 
 export const createBarAccount = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input) =>
-    z
-      .object({
-        name: z.string().trim().min(1).max(60),
-        plan: z.enum(["small", "club"]),
-        payMode: z.enum(["manual", "stk"]),
-      })
-      .parse(input),
-  )
+  .inputValidator((input) => z.object({ name: z.string().trim().min(1).max(60) }).parse(input))
   .handler(async ({ data, context }) => {
     const { data: result, error } = await context.supabase.rpc("create_bar_account", {
       p_name: data.name,
-      p_plan: data.plan,
-      p_pay_mode: data.payMode,
     });
     if (error) throw new Error(error.message);
     return result;
@@ -374,7 +469,7 @@ export const saveDrink = createServerFn({ method: "POST" })
     return parsed.data;
   })
   .handler(async ({ data, context }) => {
-    const { barId } = await requireBarOwner(context.supabase, context.userId);
+    const { barId } = await requireOwnerDesk(context.supabase, context.userId);
     // New products always set stock; updates only when the form says the
     // stock fields changed (see updateStock in productSchema).
     const applyStock = !data.id || data.updateStock === true;
@@ -432,7 +527,7 @@ export const removeDrink = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) => z.object({ id: z.string().min(1) }).parse(input))
   .handler(async ({ data, context }) => {
-    const { barId } = await requireBarOwner(context.supabase, context.userId);
+    const { barId } = await requireOwnerDesk(context.supabase, context.userId);
     const { error } = await context.supabase
       .from("drinks")
       .delete()
@@ -440,6 +535,56 @@ export const removeDrink = createServerFn({ method: "POST" })
       .eq("bar_id", barId);
     if (error) throw new Error(error.message);
     return { ok: true };
+  });
+
+export const offlineOperationTypes = [
+  "sale",
+  "sale_batch",
+  "return",
+  "save_return",
+  "restock",
+  "owner_cash_take",
+  "debt",
+  "debt_phone",
+  "stocktake",
+  "waste",
+  "barrel",
+  "shift",
+  "shift_lock",
+  "shift_unlock",
+  "money",
+  "money_cutover",
+  "product_save",
+  "product_remove",
+  "new_day",
+] as const;
+
+/**
+ * Execute one bar transaction through the idempotency-receipt RPC.
+ *
+ * The RPC derives the bar from auth.uid(); callers never supply a bar ID.
+ * Keeping this as a server function also means replay uses the same auth and
+ * validation path as an online write.
+ */
+export const runBarOperation = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z
+      .object({
+        operationId: z.string().trim().min(1).max(100),
+        type: z.enum(offlineOperationTypes),
+        payload: z.record(z.string(), z.unknown()),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const { data: result, error } = await context.supabase.rpc("run_bar_operation", {
+      p_operation_id: data.operationId,
+      p_type: data.type,
+      p_payload: data.payload as Json,
+    });
+    if (error) throw new Error(error.message);
+    return result;
   });
 
 export const recordSale = createServerFn({ method: "POST" })
@@ -785,7 +930,7 @@ export const renameBar = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) => z.object({ name: z.string().trim().min(1).max(60) }).parse(input))
   .handler(async ({ data, context }) => {
-    const { barId } = await requireBarOwner(context.supabase, context.userId);
+    const { barId } = await requireOwnerDesk(context.supabase, context.userId);
     const { data: bar, error } = await context.supabase
       .from("bars")
       .update({ name: data.name })
@@ -799,6 +944,7 @@ export const renameBar = createServerFn({ method: "POST" })
 export const regenerateJoinCode = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
+    await requireOwnerDesk(context.supabase, context.userId);
     const { data: result, error } = await context.supabase.rpc("regenerate_bar_join_code");
     if (error) throw new Error(error.message);
     return result;
@@ -807,6 +953,7 @@ export const regenerateJoinCode = createServerFn({ method: "POST" })
 export const startNewDay = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
+    await requireOwnerDesk(context.supabase, context.userId);
     const { data: result, error } = await context.supabase.rpc("start_new_business_day");
     if (error) throw new Error(error.message);
     return result;
@@ -931,6 +1078,7 @@ export const staffLogin = createServerFn({ method: "POST" })
     return parsed.data;
   })
   .handler(async ({ data }) => {
+    const supabaseAdmin = await adminClient();
     const phone = normalizeKenyanPhone(data.phone);
     const { data: matches, error } = await supabaseAdmin
       .from("staff_roster")
@@ -1064,7 +1212,8 @@ export const saveStaff = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
-    const { barId } = await requireBarOwner(context.supabase, context.userId);
+    const { barId } = await requireOwnerDesk(context.supabase, context.userId);
+    const supabaseAdmin = await adminClient();
     if (data.remove && data.id) {
       const { data: removed, error } = await context.supabase
         .from("staff_roster")
@@ -1183,165 +1332,162 @@ export const saveStaff = createServerFn({ method: "POST" })
     return row;
   });
 
-export const changePlan = createServerFn({ method: "POST" })
+export const createManualPaymentRequest = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) =>
-    z.object({ plan: z.enum(["small", "club"]), payMode: z.enum(["manual", "stk"]) }).parse(input),
+    z
+      .object({
+        packageId: z.string().trim().min(1).max(20),
+        reference: z.string().trim().min(5).max(40),
+      })
+      .parse(input),
   )
   .handler(async ({ data, context }) => {
-    const { data: result, error } = await context.supabase.rpc("change_subscription_plan", {
-      p_plan: data.plan,
-      p_pay_mode: data.payMode,
-    });
-    if (error) throw new Error(error.message);
-    return result;
-  });
-
-export const confirmManualPayment = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .inputValidator((input) => z.object({ reference: z.string().trim().min(1).max(40) }).parse(input))
-  .handler(async ({ data, context }) => {
-    const { data: result, error } = await context.supabase.rpc("confirm_manual_payment", {
-      p_ref: data.reference,
-    });
-    if (error) throw new Error(error.message);
+    await requireBarOwner(context.supabase, context.userId);
+    const result = objectResult(
+      await callRpc(context.supabase, "create_manual_payment_request", {
+        p_package_id: data.packageId,
+        p_ref: data.reference,
+      }),
+    );
+    if (typeof result["error"] === "string") throw new Error(result["error"]);
     return result;
   });
 
 export const getPaymentInfo = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    const profile = await getProfile(context.supabase, context.userId);
-    if (!profile.bar_id) throw new Error("No bar is linked to this account.");
-    const [{ data: bar, error: barError }, { data: subscription, error: subError }] =
-      await Promise.all([
-        context.supabase.from("bars").select("id,slug,name").eq("id", profile.bar_id).maybeSingle(),
-        context.supabase
-          .from("subscriptions")
-          .select("*")
-          .eq("bar_id", profile.bar_id)
-          .maybeSingle(),
-      ]);
-    if (barError || subError || !bar || !subscription)
-      throw new Error("Payment details could not be loaded.");
+    const { barId } = await requireBarOwner(context.supabase, context.userId);
+    const supabaseAdmin = await adminClient();
+    const { data: bar, error: barError } = await context.supabase
+      .from("bars")
+      .select("id,slug,name")
+      .eq("id", barId)
+      .maybeSingle();
+    if (barError || !bar) throw new Error("Payment details could not be loaded.");
+    const [packagesValue, { isStkEnabled }] = await Promise.all([
+      callRpc(supabaseAdmin, "list_subscription_packages"),
+      import("@/lib/kaunta.mpesa.server"),
+    ]);
+    const packages = packageList(packagesValue);
     return {
-      price: Math.round(subscription.price_cents / 100),
       paybill: process.env["MPESA_TILL"] ?? "",
       account: bar.slug,
-      mode:
-        process.env["MPESA_CONSUMER_KEY"] &&
-        process.env["MPESA_TILL"] &&
-        subscription.pay_mode === "stk"
-          ? "stk"
-          : "manual",
-      plan: subscription.plan,
-      status: subscription.status,
+      packages,
+      stkEnabled: isStkEnabled(),
     };
   });
 
 export const requestStkPayment = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input) => z.object({ phone: z.string().min(7).max(24) }).parse(input))
+  .inputValidator((input) =>
+    z
+      .object({
+        packageId: z.string().trim().min(1).max(20),
+        phone: z.string().min(7).max(24),
+      })
+      .parse(input),
+  )
   .handler(async ({ data, context }) => {
     const { profile, barId } = await requireBarOwner(context.supabase, context.userId);
+    const phone = normalizeMpesaPhone(data.phone);
+    if (!phone) throw new Error("Enter a valid M-Pesa phone number.");
+    const { assertStkEnabled, sendStkPush, StkPushError } =
+      await import("@/lib/kaunta.mpesa.server");
+    // Check configuration and the explicit opt-in before creating a pending row.
+    assertStkEnabled();
     const { data: bar, error: barError } = await context.supabase
       .from("bars")
       .select("slug,name")
       .eq("id", barId)
       .single();
-    const { data: subscription, error: subError } = await context.supabase
-      .from("subscriptions")
-      .select("*")
-      .eq("bar_id", barId)
-      .single();
-    if (barError || subError || !bar || !subscription)
-      throw new Error("Payment details could not be loaded.");
+    if (barError || !bar) throw new Error("Payment details could not be loaded.");
 
-    const consumerKey = process.env["MPESA_CONSUMER_KEY"];
-    const consumerSecret = process.env["MPESA_CONSUMER_SECRET"];
-    const till = process.env["MPESA_TILL"];
-    const passphrase = process.env["MPESA_PASSPHRASE"];
-    const callbackUrl = process.env["DARAJA_CALLBACK_URL"];
-    if (!consumerKey || !consumerSecret || !till || !passphrase || !callbackUrl) {
-      throw new Error(
-        "M-Pesa prompts are not configured yet. Use Pay Bill and confirm the code below.",
-      );
-    }
-
-    const digits = data.phone.replace(/\D/g, "");
-    const phone =
-      digits.startsWith("07") && digits.length === 10
-        ? `254${digits.slice(1)}`
-        : digits.startsWith("7") && digits.length === 9
-          ? `254${digits}`
-          : digits.startsWith("254") && digits.length === 12
-            ? digits
-            : "";
-    if (!phone) throw new Error("Enter a valid M-Pesa phone number.");
-
-    const apiBase =
-      process.env["MPESA_ENV"] === "production"
-        ? "https://api.safaricom.co.ke"
-        : "https://sandbox.safaricom.co.ke";
-    try {
-      const tokenResponse = await fetch(
-        `${apiBase}/oauth/v1/generate?grant_type=client_credentials`,
-        {
-          headers: { Authorization: `Basic ${btoa(`${consumerKey}:${consumerSecret}`)}` },
-        },
-      );
-      const tokenData = (await tokenResponse.json()) as { access_token?: string };
-      if (!tokenResponse.ok || !tokenData.access_token) throw new Error("M-Pesa sign-in failed.");
-
-      const localTime = new Date(Date.now() + 3 * 60 * 60 * 1000)
-        .toISOString()
-        .replace(/[-:TZ.]/g, "")
-        .slice(0, 14);
-      const password = btoa(`${till}${passphrase}${localTime}`);
-      const response = await fetch(`${apiBase}/mpesa/stkpush/v1/processrequest`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${tokenData.access_token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          BusinessShortCode: till,
-          Password: password,
-          Timestamp: localTime,
-          TransactionType: "CustomerPayBillOnline",
-          Amount: Math.round(subscription.price_cents / 100),
-          PartyA: phone,
-          PartyB: till,
-          PhoneNumber: phone,
-          CallBackURL: callbackUrl,
-          AccountReference: bar.slug.slice(0, 12),
-          TransactionDesc: "Kaunta monthly subscription",
-        }),
-      });
-      const result = (await response.json()) as {
-        ResponseCode?: string;
-        CheckoutRequestID?: string;
-        ResponseDescription?: string;
-      };
-      if (!response.ok || String(result.ResponseCode) !== "0" || !result.CheckoutRequestID) {
-        throw new Error(result.ResponseDescription || "M-Pesa did not accept the request.");
-      }
-      const { error: saveError } = await context.supabase.rpc("register_stk_payment", {
-        p_checkout_id: result.CheckoutRequestID,
+    const request = objectResult(
+      await callRpc(context.supabase, "create_stk_payment_request", {
+        p_package_id: data.packageId,
         p_phone: phone,
-      });
-      if (saveError)
-        throw new Error("The prompt was sent, but its payment record could not be saved.");
-      return {
-        ok: true,
-        checkoutId: result.CheckoutRequestID,
-        phone,
-        ownerName: profile.full_name,
-      };
-    } catch (error) {
-      if (error instanceof Error && error.message.startsWith("M-Pesa")) throw error;
-      throw new Error("Could not reach M-Pesa. Try Pay Bill or try again shortly.");
+      }),
+    );
+    if (typeof request["error"] === "string") throw new Error(request["error"]);
+    const paymentId = request["payment_id"];
+    const amount = Number(request["amount_ksh"]);
+    const days = Number(request["days"]);
+    if (typeof paymentId !== "string" || !Number.isInteger(amount) || amount <= 0 || days <= 0) {
+      throw new Error("The payment request could not be created.");
     }
+
+    let checkoutId: string;
+    try {
+      checkoutId = await sendStkPush({
+        phone,
+        amount,
+        account: bar.slug,
+        description: `Kaunta ${days}-day prepaid package`,
+      });
+    } catch (error) {
+      const ambiguous = !(error instanceof StkPushError) || error.ambiguous;
+      if (!ambiguous) {
+        // A definite provider rejection means no successful prompt needs to be
+        // reconciled. Do not apply the same rule to a lost network response.
+        await callRpc(context.supabase, "fail_stk_payment_request", {
+          p_payment_id: paymentId,
+        }).catch(() => undefined);
+        throw error;
+      }
+      throw new Error(
+        `M-Pesa could not confirm whether the prompt was sent. Payment ${paymentId} remains pending; contact an administrator before trying again.`,
+      );
+    }
+
+    try {
+      await callRpc(context.supabase, "attach_stk_checkout", {
+        p_payment_id: paymentId,
+        p_checkout_id: checkoutId,
+      });
+    } catch {
+      // The prompt was already sent. Leave the row pending for administrator
+      // review rather than incorrectly marking a possibly successful payment
+      // as failed; the payment ID is included in the actionable error.
+      throw new Error(
+        `M-Pesa prompt was sent, but its checkout reference could not be saved. Contact an administrator with payment ${paymentId} and checkout ${checkoutId}; do not submit another prompt.`,
+      );
+    }
+    return {
+      ok: true,
+      paymentId,
+      checkoutId,
+      phone,
+      amount,
+      ownerName: profile.full_name,
+    };
+  });
+
+export const reviewManualPayment = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z
+      .object({
+        paymentId: z.string().trim().min(1).max(100),
+        action: z.enum(["approve", "reject"]),
+        packageId: z.string().trim().min(1).max(20).optional(),
+        reason: z.string().max(300).default(""),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    if ((await getRole(context.supabase, context.userId)) !== "admin")
+      throw new Error("Systems administrator access is required.");
+    const result = objectResult(
+      await callRpc(context.supabase, "review_manual_payment", {
+        p_payment_id: data.paymentId,
+        p_action: data.action,
+        p_reason: data.reason,
+        p_package_id: data.packageId ?? null,
+      }),
+    );
+    if (typeof result["error"] === "string") throw new Error(result["error"]);
+    return result;
   });
 
 export const getAdminDashboard = createServerFn({ method: "GET" })
@@ -1349,30 +1495,32 @@ export const getAdminDashboard = createServerFn({ method: "GET" })
   .handler(async ({ context }) => {
     if ((await getRole(context.supabase, context.userId)) !== "admin")
       throw new Error("Systems administrator access is required.");
-    const [barsRes, subsRes, paymentsRes, salesRes, announcementsRes] = await Promise.all([
-      context.supabase
-        .from("bars")
-        .select("*")
-        .order("created_at", { ascending: false })
-        .limit(200),
-      context.supabase.from("subscriptions").select("*"),
-      context.supabase
-        .from("payments")
-        .select("*")
-        .order("created_at", { ascending: false })
-        .limit(100),
-      context.supabase
-        .from("sales")
-        .select("price,pay,t,drink")
-        .gte("t", Date.now() - 24 * 60 * 60 * 1000)
-        .limit(5000),
-      context.supabase
-        .from("announcements")
-        .select("*")
-        .is("bar_id", null)
-        .order("created_at", { ascending: false })
-        .limit(50),
-    ]);
+    const supabaseAdmin = await adminClient();
+    const packagesRequest = callRpc(supabaseAdmin, "list_subscription_packages").catch(() => {
+      throw new Error("The systems dashboard package catalog could not be loaded.");
+    });
+    const [barsRes, subsRes, paymentsRes, salesRes, announcementsRes, packagesValue] =
+      await Promise.all([
+        supabaseAdmin.from("bars").select("*").order("created_at", { ascending: false }).limit(200),
+        supabaseAdmin.from("subscriptions").select("*"),
+        supabaseAdmin
+          .from("payments")
+          .select("*")
+          .order("created_at", { ascending: false })
+          .limit(100),
+        supabaseAdmin
+          .from("sales")
+          .select("price,pay,t,drink")
+          .gte("t", Date.now() - 24 * 60 * 60 * 1000)
+          .limit(5000),
+        supabaseAdmin
+          .from("announcements")
+          .select("*")
+          .is("bar_id", null)
+          .order("created_at", { ascending: false })
+          .limit(50),
+        packagesRequest,
+      ]);
     if (
       [
         barsRes.error,
@@ -1390,6 +1538,7 @@ export const getAdminDashboard = createServerFn({ method: "GET" })
       payments: paymentsRes.data ?? [],
       sales: salesRes.data ?? [],
       announcements: announcementsRes.data ?? [],
+      packages: packageList(packagesValue),
     };
   });
 
@@ -1399,23 +1548,23 @@ export const adminSetSubscription = createServerFn({ method: "POST" })
     z
       .object({
         barId: z.string(),
-        action: z.enum(["trial", "activate", "suspend", "renew", "price"]),
+        action: z.enum(["activate", "suspend", "renew"]),
         days: z.number().int().min(1).max(3650).optional(),
-        priceKsh: z.number().int().min(1).max(1000000).optional(),
       })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
     if ((await getRole(context.supabase, context.userId)) !== "admin")
       throw new Error("Systems administrator access is required.");
-    const { data: result, error } = await context.supabase.rpc("admin_set_subscription", {
-      p_bar_id: data.barId,
-      p_action: data.action,
-      p_days: data.days ?? 30,
-      ...(data.priceKsh === undefined ? {} : { p_price_ksh: data.priceKsh }),
-    });
-    if (error) throw new Error(error.message);
-    return result;
+    const supabaseAdmin = await adminClient();
+    return objectResult(
+      await callRpc(supabaseAdmin, "admin_set_subscription_server", {
+        p_admin_id: context.userId,
+        p_bar_id: data.barId,
+        p_action: data.action,
+        p_days: data.days ?? 30,
+      }),
+    );
   });
 
 export const saveAnnouncement = createServerFn({ method: "POST" })
@@ -1455,12 +1604,11 @@ export const getSalesReport = createServerFn({ method: "GET" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
-    const profile = await getProfile(context.supabase, context.userId);
-    if (!profile.bar_id) throw new Error("No bar is linked to this account.");
+    const { barId } = await requireOwnerDesk(context.supabase, context.userId);
     const { data: sales, error } = await context.supabase
       .from("sales")
       .select("*")
-      .eq("bar_id", profile.bar_id)
+      .eq("bar_id", barId)
       .gte("t", data.from)
       .lte("t", data.until)
       .order("t", { ascending: false })
@@ -1487,7 +1635,7 @@ export const setMoneyCutover = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
-    await requireBarOwner(context.supabase, context.userId);
+    await requireOwnerDesk(context.supabase, context.userId);
     const { data: result, error } = await context.supabase.rpc("set_money_cutover", {
       p_cutover_at: data.cutoverAt,
       p_cash_opening: data.cashOpening,
@@ -1525,6 +1673,7 @@ export const recordMoney = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
+    await requireOwnerDesk(context.supabase, context.userId);
     const { data: result, error } = await context.supabase.rpc("record_money", {
       p_category: data.category,
       p_account: data.account,
@@ -1556,7 +1705,7 @@ export const getMoneyStatement = createServerFn({ method: "GET" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
-    const { barId } = await requireBarOwner(context.supabase, context.userId);
+    const { barId } = await requireOwnerDesk(context.supabase, context.userId);
     const { data: result, error } = await context.supabase.rpc("get_money_statement", {
       p_bar_id: barId,
       p_from: data.from,

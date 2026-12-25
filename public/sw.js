@@ -1,4 +1,4 @@
-const CACHE = "kaunta-shell-v1";
+const CACHE = "kaunta-shell-v2";
 const SHELL = [
   "/",
   "/app",

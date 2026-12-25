@@ -1134,6 +1134,14 @@ export type Database = {
         }
         Returns: Json
       }
+      run_bar_operation: {
+        Args: {
+          p_operation_id: string
+          p_payload: Json
+          p_type: string
+        }
+        Returns: Json
+      }
       record_sale_timed: {
         Args: {
           p_drink: string

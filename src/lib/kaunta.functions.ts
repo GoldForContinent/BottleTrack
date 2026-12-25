@@ -60,6 +60,7 @@ export const getDashboard = createServerFn({ method: "GET" })
         drinks: [],
         debts: [],
         recentSales: [],
+        debtSales: [],
         staff: [],
         shifts: [],
         restocks: [],
@@ -81,6 +82,7 @@ export const getDashboard = createServerFn({ method: "GET" })
         drinks: [],
         debts: [],
         recentSales: [],
+        debtSales: [],
         staff: [],
         shifts: [],
         restocks: [],
@@ -108,6 +110,7 @@ export const getDashboard = createServerFn({ method: "GET" })
       changesRes,
       paymentsRes,
       announcementRes,
+      debtSalesRes,
     ] = await Promise.all([
       context.supabase.from("bars").select("*").eq("id", barId).maybeSingle(),
       context.supabase.from("subscriptions").select("*").eq("bar_id", barId).maybeSingle(),
@@ -171,6 +174,16 @@ export const getDashboard = createServerFn({ method: "GET" })
         .eq("active", true)
         .order("created_at", { ascending: false })
         .limit(1),
+      // Every debt charge ever recorded (pay='deni') — powers the
+      // "what they bought" list on the Debts page. A bar's charge
+      // history stays small; capped as a guard.
+      context.supabase
+        .from("sales")
+        .select("*")
+        .eq("bar_id", barId)
+        .eq("pay", "deni")
+        .order("t", { ascending: false })
+        .limit(500),
     ]);
 
     const dataErrors = [
@@ -187,6 +200,7 @@ export const getDashboard = createServerFn({ method: "GET" })
       changesRes.error,
       paymentsRes.error,
       announcementRes.error,
+      debtSalesRes.error,
     ];
     if (dataErrors.some(Boolean))
       throw new Error("The bar ledger could not be loaded. Please try again.");
@@ -212,6 +226,7 @@ export const getDashboard = createServerFn({ method: "GET" })
       drinks: drinksRes.data ?? [],
       debts: debtsRes.data ?? [],
       recentSales: salesRes.data ?? [],
+      debtSales: debtSalesRes.data ?? [],
       staff: staffRes.data ?? [],
       shifts: shiftsRes.data ?? [],
       restocks: restocksRes.data ?? [],
@@ -401,6 +416,7 @@ export const recordSale = createServerFn({ method: "POST" })
         quantity: z.number().int().min(1).max(100),
         payment: z.enum(["cash", "mpesa", "deni", "owner"]),
         customer: z.string().max(60).default(""),
+        phone: z.string().max(20).default(""),
         round: z.string().max(64).default(""),
         operationId: z.string().uuid(),
       })
@@ -413,6 +429,7 @@ export const recordSale = createServerFn({ method: "POST" })
       p_qty: data.quantity,
       p_pay: data.payment,
       p_who: data.customer,
+      p_phone: data.phone,
       p_round: data.round,
       p_oid: data.operationId,
     });
@@ -500,6 +517,27 @@ export const adjustDebt = createServerFn({ method: "POST" })
       p_name: data.name,
       p_amount: data.amount,
       p_action: data.action,
+    });
+    if (error) throw new Error(error.message);
+    return result;
+  });
+
+// Owner (or any bar member) adds/corrects a debtor's phone number from
+// the Debts page — the number to call when the bartender is away.
+export const setDebtPhone = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z
+      .object({
+        name: z.string().trim().min(1).max(60),
+        phone: z.string().max(20).default(""),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const { data: result, error } = await context.supabase.rpc("set_debt_phone", {
+      p_name: data.name,
+      p_phone: data.phone,
     });
     if (error) throw new Error(error.message);
     return result;

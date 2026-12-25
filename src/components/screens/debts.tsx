@@ -1,10 +1,10 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { ChevronRight, Plus } from "lucide-react";
+import { ChevronRight, Phone, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { adjustDebt } from "@/lib/kaunta.functions";
+import { adjustDebt, setDebtPhone } from "@/lib/kaunta.functions";
 import { formatKes } from "@/lib/kaunta.rules";
 import { type Dashboard, Field, EmptyNote } from "./shared";
 
@@ -18,12 +18,16 @@ export function DebtsView({
   onRefresh: () => Promise<void>;
 }) {
   const adjustFn = useServerFn(adjustDebt);
+  const setPhoneFn = useServerFn(setDebtPhone);
   const [sheet, setSheet] = useState<DebtSheet>(null);
   const [name, setName] = useState("");
   const [amount, setAmount] = useState("");
   const [action, setAction] = useState<"add" | "payment">("payment");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  // Optional debtor phone — saved separately from the payment form.
+  const [phoneDraft, setPhoneDraft] = useState("");
+  const [phoneBusy, setPhoneBusy] = useState(false);
   // Forms live in a side sheet on desktop, a bottom sheet on phones.
   const [isNarrow, setIsNarrow] = useState(
     () => typeof window !== "undefined" && window.matchMedia("(max-width: 700px)").matches,
@@ -47,6 +51,7 @@ export function DebtsView({
     setAmount("");
     setAction("payment");
     setMessage("");
+    setPhoneDraft(customers.find((debt) => debt.name === debtName)?.phone ?? "");
     setSheet({ kind: "customer", name: debtName });
   }
 
@@ -73,6 +78,32 @@ export function DebtsView({
     } finally {
       setBusy(false);
     }
+  }
+
+  async function savePhone() {
+    if (!activeCustomer) return;
+    setPhoneBusy(true);
+    setMessage("");
+    try {
+      await setPhoneFn({ data: { name: activeCustomer.name, phone: phoneDraft.trim() } });
+      setMessage(phoneDraft.trim() ? "Phone saved." : "Phone cleared.");
+      await onRefresh();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not save the phone number.");
+    } finally {
+      setPhoneBusy(false);
+    }
+  }
+
+  // What this customer bought: every debt charge is a sales row with
+  // pay='deni' and who=name (see record_sale / adjust_customer_debt).
+  const purchases =
+    activeCustomer === null
+      ? []
+      : data.debtSales.filter((sale) => sale.who === activeCustomer.name);
+  function purchaseLabel(sale: (typeof data.debtSales)[number]) {
+    if (sale.drink.startsWith("_")) return sale.note || "Debt added";
+    return data.drinks.find((drink) => drink.id === sale.drink)?.name ?? sale.drink;
   }
 
   const sheetSide = isNarrow ? "bottom" : "right";
@@ -150,10 +181,71 @@ export function DebtsView({
                 </datalist>
               </Field>
             ) : (
-              <p className="supporting-copy">
-                Balance {formatKes(activeCustomer?.amount ?? 0)} — record a payment or add more
-                debt.
-              </p>
+              <>
+                <p className="supporting-copy">
+                  Balance {formatKes(activeCustomer?.amount ?? 0)} — record a payment or add more
+                  debt.
+                </p>
+                <div className="debt-contact">
+                  {activeCustomer?.phone ? (
+                    <>
+                      <div className="debt-phone">
+                        <span className="metric-label">Phone</span>
+                        <strong>{activeCustomer.phone}</strong>
+                      </div>
+                      <Button asChild variant="outline" size="sm">
+                        <a href={`tel:${activeCustomer.phone}`}>
+                          <Phone size={14} />
+                          Call
+                        </a>
+                      </Button>
+                    </>
+                  ) : (
+                    <div className="debt-phone">
+                      <Input
+                        type="tel"
+                        value={phoneDraft}
+                        onChange={(event) => setPhoneDraft(event.target.value)}
+                        placeholder="Add phone number"
+                        maxLength={20}
+                        aria-label="Customer phone number"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={phoneBusy}
+                        onClick={() => void savePhone()}
+                      >
+                        {phoneBusy ? "Saving…" : "Save"}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+                {purchases.length > 0 && (
+                  <div className="debt-purchases">
+                    <span className="metric-label">What they bought</span>
+                    {purchases.slice(0, 10).map((sale) => (
+                      <div className="debt-purchase" key={sale.id}>
+                        <span>
+                          {new Date(sale.t).toLocaleDateString("en-KE", {
+                            day: "numeric",
+                            month: "short",
+                          })}
+                          {" · "}
+                          {purchaseLabel(sale)}
+                        </span>
+                        <span className="debt-purchase-meta">
+                          ×{sale.qty} · {formatKes(sale.price)}
+                        </span>
+                      </div>
+                    ))}
+                    {purchases.length > 10 && (
+                      <span className="metric-note">+{purchases.length - 10} earlier charges</span>
+                    )}
+                  </div>
+                )}
+              </>
             )}
             <div className="form-switch">
               <button

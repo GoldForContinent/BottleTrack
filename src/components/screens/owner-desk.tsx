@@ -59,6 +59,9 @@ import {
   EmptyNote,
 } from "./shared";
 import { VarianceChip } from "./stock";
+import { MoneyStatementPanel } from "./money";
+import { OwnerShiftPanel } from "./owner-shifts";
+import { summarizeShiftActivity } from "@/lib/kaunta.shift-summary";
 
 export type OwnerSection = "today" | "stock" | "staff" | "money" | "settings";
 
@@ -305,12 +308,9 @@ export function OwnerDesk({
       ? `${todayProfit.uncosted} sale${todayProfit.uncosted === 1 ? "" : "s"} missing buying price`
       : "Revenue after stock cost";
   const shiftSummaries = data.shifts.slice(0, 8).map((shift) => {
-    const shiftSales = data.recentSales.filter(
-      (sale) =>
-        sale.uid === shift.user_id &&
-        sale.t >= shift.open_at &&
-        (shift.close_at === null || sale.t <= shift.close_at) &&
-        !sale.drink.startsWith("_"),
+    const { sales, returns, ownerTakes, debt, lateSync } = summarizeShiftActivity(
+      data.recentSales,
+      shift,
     );
     // The handover record saved when this shift closed (counted totals,
     // float, expected, variance, explanation) — null while still open.
@@ -333,12 +333,11 @@ export function OwnerDesk({
           };
     return {
       shift,
-      sales: shiftSales.filter((sale) => sale.price > 0 && sale.pay !== "owner").length,
-      returns: shiftSales.filter((sale) => sale.price < 0).length,
-      ownerTakes: shiftSales.filter((sale) => sale.price > 0 && sale.pay === "owner").length,
-      debt: shiftSales
-        .filter((sale) => sale.price > 0 && sale.pay === "deni")
-        .reduce((sum, sale) => sum + sale.price, 0),
+      sales,
+      returns,
+      ownerTakes,
+      debt,
+      lateSync,
       handover,
     };
   });
@@ -435,47 +434,51 @@ export function OwnerDesk({
                 <EmptyNote>Staff shifts will appear here after the first shift opens.</EmptyNote>
               ) : (
                 <div className="data-list">
-                  {shiftSummaries.map(({ shift, sales, returns, ownerTakes, debt, handover }) => (
-                    <div className="data-row" key={shift.id}>
-                      <div className="data-row-main">
-                        <strong>{shift.user_name || "Team member"}</strong>
-                        <span>
-                          {new Date(shift.open_at).toLocaleString("en-KE")} ·{" "}
-                          {shift.close_at === null ? "Open shift" : "Closed"}
-                        </span>
-                        <span>
-                          {sales} sales · {returns} returns · {ownerTakes} owner takes ·{" "}
-                          {formatKes(debt)} debt
-                        </span>
-                        {handover && (
+                  {shiftSummaries.map(
+                    ({ shift, sales, returns, ownerTakes, debt, lateSync, handover }) => (
+                      <div className="data-row" key={shift.id}>
+                        <div className="data-row-main">
+                          <strong>{shift.user_name || "Team member"}</strong>
                           <span>
-                            Handover: {formatKes(handover.cash)} cash · {formatKes(handover.mpesa)}{" "}
-                            M-Pesa · {formatKes(handover.debt)} debt
-                            {handover.float !== null && <> · float {formatKes(handover.float)}</>}
-                            {handover.expectedCash !== null && (
-                              <>
-                                {" "}
-                                · expect {formatKes(handover.expectedCash)}
-                                {handover.varianceCash !== null && handover.varianceCash !== 0 && (
-                                  <span className="status-chip warn ml-2">
-                                    {formatKes(Math.abs(handover.varianceCash))}{" "}
-                                    {handover.varianceCash > 0 ? "over" : "short"}
-                                  </span>
-                                )}
-                              </>
-                            )}
-                            {handover.tillRestocks > 0 && (
-                              <> · till restocks {formatKes(handover.tillRestocks)}</>
-                            )}
-                            {handover.ownerCash > 0 && (
-                              <> · owner cash {formatKes(handover.ownerCash)}</>
-                            )}
-                            {handover.note && <> — “{handover.note}”</>}
+                            {new Date(shift.open_at).toLocaleString("en-KE")} ·{" "}
+                            {shift.close_at === null ? "Open shift" : "Closed"}
                           </span>
-                        )}
+                          <span>
+                            {sales} sales · {returns} returns · {ownerTakes} owner takes ·{" "}
+                            {formatKes(debt)} debt
+                            {lateSync > 0 && <> · {lateSync} late sync</>}
+                          </span>
+                          {handover && (
+                            <span>
+                              Handover: {formatKes(handover.cash)} cash ·{" "}
+                              {formatKes(handover.mpesa)} M-Pesa · {formatKes(handover.debt)} debt
+                              {handover.float !== null && <> · float {formatKes(handover.float)}</>}
+                              {handover.expectedCash !== null && (
+                                <>
+                                  {" "}
+                                  · expect {formatKes(handover.expectedCash)}
+                                  {handover.varianceCash !== null &&
+                                    handover.varianceCash !== 0 && (
+                                      <span className="status-chip warn ml-2">
+                                        {formatKes(Math.abs(handover.varianceCash))}{" "}
+                                        {handover.varianceCash > 0 ? "over" : "short"}
+                                      </span>
+                                    )}
+                                </>
+                              )}
+                              {handover.tillRestocks > 0 && (
+                                <> · till restocks {formatKes(handover.tillRestocks)}</>
+                              )}
+                              {handover.ownerCash > 0 && (
+                                <> · owner cash {formatKes(handover.ownerCash)}</>
+                              )}
+                              {handover.note && <> — “{handover.note}”</>}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    ),
+                  )}
                 </div>
               )}
             </section>
@@ -742,296 +745,313 @@ export function OwnerDesk({
                 </EmptyNote>
               ) : (
                 <div className="data-list">
-                  {shiftSummaries.map(({ shift, sales, returns, ownerTakes, debt, handover }) => (
-                    <div className="data-row" key={shift.id}>
-                      <div className="data-row-main">
-                        <strong>{shift.user_name || "Team member"}</strong>
-                        <span>
-                          {new Date(shift.open_at).toLocaleString("en-KE")} ·{" "}
-                          {shift.close_at === null ? "Open" : "Closed"}
-                        </span>
-                        <span>
-                          {sales} sales · {returns} returns · {ownerTakes} owner takes ·{" "}
-                          {formatKes(debt)} debt
-                        </span>
-                        {handover && (
+                  {shiftSummaries.map(
+                    ({ shift, sales, returns, ownerTakes, debt, lateSync, handover }) => (
+                      <div className="data-row" key={shift.id}>
+                        <div className="data-row-main">
+                          <strong>{shift.user_name || "Team member"}</strong>
                           <span>
-                            Handover: {formatKes(handover.cash)} cash · {formatKes(handover.mpesa)}{" "}
-                            M-Pesa · {formatKes(handover.debt)} debt
-                            {handover.float !== null && <> · float {formatKes(handover.float)}</>}
-                            {handover.expectedCash !== null && (
-                              <>
-                                {" "}
-                                · expect {formatKes(handover.expectedCash)}
-                                {handover.varianceCash !== null && handover.varianceCash !== 0 && (
-                                  <span className="status-chip warn ml-2">
-                                    {formatKes(Math.abs(handover.varianceCash))}{" "}
-                                    {handover.varianceCash > 0 ? "over" : "short"}
-                                  </span>
-                                )}
-                              </>
-                            )}
-                            {handover.tillRestocks > 0 && (
-                              <> · till restocks {formatKes(handover.tillRestocks)}</>
-                            )}
-                            {handover.ownerCash > 0 && (
-                              <> · owner cash {formatKes(handover.ownerCash)}</>
-                            )}
-                            {handover.note && <> — “{handover.note}”</>}
+                            {new Date(shift.open_at).toLocaleString("en-KE")} ·{" "}
+                            {shift.close_at === null ? "Open" : "Closed"}
                           </span>
-                        )}
+                          <span>
+                            {sales} sales · {returns} returns · {ownerTakes} owner takes ·{" "}
+                            {formatKes(debt)} debt
+                            {lateSync > 0 && <> · {lateSync} late sync</>}
+                          </span>
+                          {handover && (
+                            <span>
+                              Handover: {formatKes(handover.cash)} cash ·{" "}
+                              {formatKes(handover.mpesa)} M-Pesa · {formatKes(handover.debt)} debt
+                              {handover.float !== null && <> · float {formatKes(handover.float)}</>}
+                              {handover.expectedCash !== null && (
+                                <>
+                                  {" "}
+                                  · expect {formatKes(handover.expectedCash)}
+                                  {handover.varianceCash !== null &&
+                                    handover.varianceCash !== 0 && (
+                                      <span className="status-chip warn ml-2">
+                                        {formatKes(Math.abs(handover.varianceCash))}{" "}
+                                        {handover.varianceCash > 0 ? "over" : "short"}
+                                      </span>
+                                    )}
+                                </>
+                              )}
+                              {handover.tillRestocks > 0 && (
+                                <> · till restocks {formatKes(handover.tillRestocks)}</>
+                              )}
+                              {handover.ownerCash > 0 && (
+                                <> · owner cash {formatKes(handover.ownerCash)}</>
+                              )}
+                              {handover.note && <> — “{handover.note}”</>}
+                            </span>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    ),
+                  )}
                 </div>
               )}
             </section>
           </div>
+          <OwnerShiftPanel data={data} onRefresh={onRefresh} />
         </section>
       )}
 
       {activeSection === "money" && (
-        <div className="owner-pane content-columns">
-          <section>
-            <div className="section-block section-first">
-              <div className="section-head">
-                <div>
-                  <h2>Seven-day report</h2>
-                  <p>Filter, copy, or download recorded sales</p>
+        <div className="owner-pane">
+          <MoneyStatementPanel data={data} />
+          <div className="content-columns">
+            <section>
+              <div className="section-block section-first">
+                <div className="section-head">
+                  <div>
+                    <h2>Seven-day report</h2>
+                    <p>Filter, copy, or download recorded sales</p>
+                  </div>
+                  <BookOpen size={18} />
                 </div>
-                <BookOpen size={18} />
-              </div>
-              <form className="form-grid" onSubmit={runReport}>
-                <Field label="From">
-                  <Input
-                    type="date"
-                    value={dateFrom}
-                    onChange={(event) => setDateFrom(event.target.value)}
-                  />
-                </Field>
-                <Field label="To">
-                  <Input
-                    type="date"
-                    value={dateTo}
-                    onChange={(event) => setDateTo(event.target.value)}
-                  />
-                </Field>
-                <div className="wide button-row">
-                  <Button type="submit" variant="outline" disabled={busy}>
-                    <RefreshCw size={14} />
-                    Load report
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    disabled={reportRows.length === 0}
-                    onClick={downloadReport}
-                  >
-                    <ArrowDownToLine size={14} />
-                    Download CSV
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    disabled={reportRows.length === 0}
-                    onClick={() =>
-                      void navigator.clipboard.writeText(
-                        `Kaunta report ${dateFrom} to ${dateTo}\nCash ${formatKes(reportTotals.cash)} · M-Pesa ${formatKes(reportTotals.mpesa)} · Debt ${formatKes(reportTotals.deni)} · Owner takes ${formatKes(reportOwnerTakes)}`,
-                      )
-                    }
-                  >
-                    <Copy size={14} />
-                    Copy totals
-                  </Button>
-                </div>
-              </form>
-              {reportRows.length > 0 && (
-                <div className="metric-grid mt-3">
-                  <Metric label="Cash" value={formatKes(reportTotals.cash)} note="Selected range" />
-                  <Metric
-                    label="M-Pesa"
-                    value={formatKes(reportTotals.mpesa)}
-                    note="Selected range"
-                  />
-                  <Metric label="Debt" value={formatKes(reportTotals.deni)} note="Selected range" />
-                  <Metric
-                    label="Owner takes"
-                    value={formatKes(reportOwnerTakes)}
-                    note="Selected range"
-                  />
-                  <Metric
-                    label="Sales"
-                    value={String(reportRows.filter((sale) => sale.price > 0).length)}
-                    note="Selected range"
-                  />
-                  <Metric
-                    label="Stock cost"
-                    value={formatKes(reportProfit.cost)}
-                    note="Cost of what sold"
-                  />
-                  <Metric
-                    label="Profit"
-                    value={formatKes(reportProfit.profit)}
-                    note={
-                      reportProfit.uncosted > 0
-                        ? `${reportProfit.uncosted} sale${reportProfit.uncosted === 1 ? "" : "s"} missing buying price`
-                        : "Revenue after stock cost"
-                    }
-                  />
-                </div>
-              )}
-              {reportRows.length > 0 && (
-                <div className="banner-line mt-3">
-                  <BookOpen size={15} />
-                  <span>
-                    From {dateFrom} to {dateTo}:{" "}
-                    {reportRows.filter((sale) => sale.price > 0 && sale.pay !== "owner").length}{" "}
-                    sales, {formatKes(reportTotals.cash + reportTotals.mpesa)} collected,{" "}
-                    {formatKes(reportTotals.deni)} added to customer debt, {reportReturns} returns,{" "}
-                    {reportRestocks} restocks, {reportWaste} stock losses, {reportCounts} shelf
-                    counts, {formatKes(reportOwnerTakes)} in owner takes, and{" "}
-                    {formatKes(reportProfit.profit)} profit after stock cost.
-                  </span>
-                </div>
-              )}
-            </div>
-          </section>
-          <section>
-            <div className="section-block section-first">
-              <div className="section-head">
-                <div>
-                  <h2>Subscription</h2>
-                  <p>Trial, plan, and M-Pesa renewal</p>
-                </div>
-                <CreditCard size={18} />
-              </div>
-              <p className="price-highlight">
-                {formatKes(paymentInfo?.price ?? (data.subscription?.price_cents ?? 0) / 100)}
-                <span className="metric-note"> / month</span>
-              </p>
-              <p className="supporting-copy mt-2">
-                Status:{" "}
-                {data.subscription
-                  ? getSubscriptionStatus(
-                      data.subscription.trial_ends_at,
-                      data.subscription.current_period_end,
-                      Date.now(),
-                    )
-                  : "not set"}
-              </p>
-              <form className="form-fields" onSubmit={savePlan}>
-                <Field label="Plan">
-                  <Select
-                    value={plan}
-                    onValueChange={(value) => setPlan(value as "small" | "club")}
-                  >
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="small">Small bar · KES 999</SelectItem>
-                      <SelectItem value="club">Club · KES 1,999</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </Field>
-                <Field label="Renewal method">
-                  <Select
-                    value={payMode}
-                    onValueChange={(value) => setPayMode(value as "manual" | "stk")}
-                  >
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="manual">Pay Bill + code</SelectItem>
-                      <SelectItem value="stk">M-Pesa prompt</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </Field>
-                <Button type="submit" variant="outline" disabled={busy}>
-                  Save preference
-                </Button>
-              </form>
-              {payMode === "stk" && (
-                <div className="section-block">
-                  <form
-                    className="form-fields"
-                    onSubmit={async (event) => {
-                      event.preventDefault();
-                      setBusy(true);
-                      try {
-                        await stkFn({ data: { phone: mpesaPhone } });
-                        setMessage("M-Pesa prompt sent. Confirm it on your phone.");
-                      } catch (error) {
-                        setMessage(
-                          error instanceof Error ? error.message : "Could not send the prompt.",
-                        );
-                      } finally {
-                        setBusy(false);
+                <form className="form-grid" onSubmit={runReport}>
+                  <Field label="From">
+                    <Input
+                      type="date"
+                      value={dateFrom}
+                      onChange={(event) => setDateFrom(event.target.value)}
+                    />
+                  </Field>
+                  <Field label="To">
+                    <Input
+                      type="date"
+                      value={dateTo}
+                      onChange={(event) => setDateTo(event.target.value)}
+                    />
+                  </Field>
+                  <div className="wide button-row">
+                    <Button type="submit" variant="outline" disabled={busy}>
+                      <RefreshCw size={14} />
+                      Load report
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      disabled={reportRows.length === 0}
+                      onClick={downloadReport}
+                    >
+                      <ArrowDownToLine size={14} />
+                      Download CSV
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      disabled={reportRows.length === 0}
+                      onClick={() =>
+                        void navigator.clipboard.writeText(
+                          `Kaunta report ${dateFrom} to ${dateTo}\nCash ${formatKes(reportTotals.cash)} · M-Pesa ${formatKes(reportTotals.mpesa)} · Debt ${formatKes(reportTotals.deni)} · Owner takes ${formatKes(reportOwnerTakes)}`,
+                        )
                       }
-                    }}
-                  >
-                    <Field label="Owner’s M-Pesa phone">
+                    >
+                      <Copy size={14} />
+                      Copy totals
+                    </Button>
+                  </div>
+                </form>
+                {reportRows.length > 0 && (
+                  <div className="metric-grid mt-3">
+                    <Metric
+                      label="Cash"
+                      value={formatKes(reportTotals.cash)}
+                      note="Selected range"
+                    />
+                    <Metric
+                      label="M-Pesa"
+                      value={formatKes(reportTotals.mpesa)}
+                      note="Selected range"
+                    />
+                    <Metric
+                      label="Debt"
+                      value={formatKes(reportTotals.deni)}
+                      note="Selected range"
+                    />
+                    <Metric
+                      label="Owner takes"
+                      value={formatKes(reportOwnerTakes)}
+                      note="Selected range"
+                    />
+                    <Metric
+                      label="Sales"
+                      value={String(reportRows.filter((sale) => sale.price > 0).length)}
+                      note="Selected range"
+                    />
+                    <Metric
+                      label="Stock cost"
+                      value={formatKes(reportProfit.cost)}
+                      note="Cost of what sold"
+                    />
+                    <Metric
+                      label="Profit"
+                      value={formatKes(reportProfit.profit)}
+                      note={
+                        reportProfit.uncosted > 0
+                          ? `${reportProfit.uncosted} sale${reportProfit.uncosted === 1 ? "" : "s"} missing buying price`
+                          : "Revenue after stock cost"
+                      }
+                    />
+                  </div>
+                )}
+                {reportRows.length > 0 && (
+                  <div className="banner-line mt-3">
+                    <BookOpen size={15} />
+                    <span>
+                      From {dateFrom} to {dateTo}:{" "}
+                      {reportRows.filter((sale) => sale.price > 0 && sale.pay !== "owner").length}{" "}
+                      sales, {formatKes(reportTotals.cash + reportTotals.mpesa)} collected,{" "}
+                      {formatKes(reportTotals.deni)} added to customer debt, {reportReturns}{" "}
+                      returns, {reportRestocks} restocks, {reportWaste} stock losses, {reportCounts}{" "}
+                      shelf counts, {formatKes(reportOwnerTakes)} in owner takes, and{" "}
+                      {formatKes(reportProfit.profit)} profit after stock cost.
+                    </span>
+                  </div>
+                )}
+              </div>
+            </section>
+            <section>
+              <div className="section-block section-first">
+                <div className="section-head">
+                  <div>
+                    <h2>Subscription</h2>
+                    <p>Trial, plan, and M-Pesa renewal</p>
+                  </div>
+                  <CreditCard size={18} />
+                </div>
+                <p className="price-highlight">
+                  {formatKes(paymentInfo?.price ?? (data.subscription?.price_cents ?? 0) / 100)}
+                  <span className="metric-note"> / month</span>
+                </p>
+                <p className="supporting-copy mt-2">
+                  Status:{" "}
+                  {data.subscription
+                    ? getSubscriptionStatus(
+                        data.subscription.trial_ends_at,
+                        data.subscription.current_period_end,
+                        Date.now(),
+                      )
+                    : "not set"}
+                </p>
+                <form className="form-fields" onSubmit={savePlan}>
+                  <Field label="Plan">
+                    <Select
+                      value={plan}
+                      onValueChange={(value) => setPlan(value as "small" | "club")}
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="small">Small bar · KES 999</SelectItem>
+                        <SelectItem value="club">Club · KES 1,999</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                  <Field label="Renewal method">
+                    <Select
+                      value={payMode}
+                      onValueChange={(value) => setPayMode(value as "manual" | "stk")}
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="manual">Pay Bill + code</SelectItem>
+                        <SelectItem value="stk">M-Pesa prompt</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                  <Button type="submit" variant="outline" disabled={busy}>
+                    Save preference
+                  </Button>
+                </form>
+                {payMode === "stk" && (
+                  <div className="section-block">
+                    <form
+                      className="form-fields"
+                      onSubmit={async (event) => {
+                        event.preventDefault();
+                        setBusy(true);
+                        try {
+                          await stkFn({ data: { phone: mpesaPhone } });
+                          setMessage("M-Pesa prompt sent. Confirm it on your phone.");
+                        } catch (error) {
+                          setMessage(
+                            error instanceof Error ? error.message : "Could not send the prompt.",
+                          );
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      <Field label="Owner’s M-Pesa phone">
+                        <Input
+                          type="tel"
+                          value={mpesaPhone}
+                          onChange={(event) => setMpesaPhone(event.target.value)}
+                          placeholder="07xx xxx xxx"
+                        />
+                      </Field>
+                      <Button disabled={busy}>
+                        <CreditCard size={14} />
+                        Send M-Pesa prompt
+                      </Button>
+                    </form>
+                  </div>
+                )}
+                <div className="section-block">
+                  <p className="metric-label">Pay Bill + code</p>
+                  <p className="supporting-copy mt-2">
+                    Pay{" "}
+                    {formatKes(paymentInfo?.price ?? (data.subscription?.price_cents ?? 0) / 100)}{" "}
+                    to Pay Bill {paymentInfo?.paybill || "your Pay Bill"}, account{" "}
+                    <strong>{paymentInfo?.account || data.bar?.slug}</strong>, then enter the
+                    transaction code.
+                  </p>
+                  <form className="form-fields" onSubmit={confirmPayment}>
+                    <Field label="M-Pesa transaction code">
                       <Input
-                        type="tel"
-                        value={mpesaPhone}
-                        onChange={(event) => setMpesaPhone(event.target.value)}
-                        placeholder="07xx xxx xxx"
+                        value={manualRef}
+                        onChange={(event) => setManualRef(event.target.value.toUpperCase())}
+                        maxLength={40}
+                        required
                       />
                     </Field>
-                    <Button disabled={busy}>
-                      <CreditCard size={14} />
-                      Send M-Pesa prompt
+                    <Button type="submit" variant="outline" disabled={busy}>
+                      Confirm payment
                     </Button>
                   </form>
                 </div>
-              )}
-              <div className="section-block">
-                <p className="metric-label">Pay Bill + code</p>
-                <p className="supporting-copy mt-2">
-                  Pay {formatKes(paymentInfo?.price ?? (data.subscription?.price_cents ?? 0) / 100)}{" "}
-                  to Pay Bill {paymentInfo?.paybill || "your Pay Bill"}, account{" "}
-                  <strong>{paymentInfo?.account || data.bar?.slug}</strong>, then enter the
-                  transaction code.
-                </p>
-                <form className="form-fields" onSubmit={confirmPayment}>
-                  <Field label="M-Pesa transaction code">
-                    <Input
-                      value={manualRef}
-                      onChange={(event) => setManualRef(event.target.value.toUpperCase())}
-                      maxLength={40}
-                      required
-                    />
-                  </Field>
-                  <Button type="submit" variant="outline" disabled={busy}>
-                    Confirm payment
-                  </Button>
-                </form>
-              </div>
-              {data.payments.length > 0 && (
-                <div className="data-list">
-                  {data.payments.slice(0, 5).map((item) => (
-                    <div className="data-row" key={item.id}>
-                      <div className="data-row-main">
-                        <strong>
-                          {item.status === "paid"
-                            ? "Paid"
-                            : item.status === "pending"
-                              ? "Pending"
-                              : "Failed"}
-                        </strong>
-                        <span>
-                          {new Date(item.created_at).toLocaleDateString("en-KE")} ·{" "}
-                          {item.mpesa_ref || item.checkout_id || "M-Pesa"}
-                        </span>
+                {data.payments.length > 0 && (
+                  <div className="data-list">
+                    {data.payments.slice(0, 5).map((item) => (
+                      <div className="data-row" key={item.id}>
+                        <div className="data-row-main">
+                          <strong>
+                            {item.status === "paid"
+                              ? "Paid"
+                              : item.status === "pending"
+                                ? "Pending"
+                                : "Failed"}
+                          </strong>
+                          <span>
+                            {new Date(item.created_at).toLocaleDateString("en-KE")} ·{" "}
+                            {item.mpesa_ref || item.checkout_id || "M-Pesa"}
+                          </span>
+                        </div>
+                        <strong>{formatKes(item.amount)}</strong>
                       </div>
-                      <strong>{formatKes(item.amount)}</strong>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </section>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </section>
+          </div>
         </div>
       )}
 

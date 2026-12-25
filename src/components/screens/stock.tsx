@@ -82,9 +82,9 @@ export function StockView({
   // number state used to snap back to a hardcoded 0 while typing.
   const [quantity, setQuantity] = useState("");
   const [wasteQuantity, setWasteQuantity] = useState("");
-  // Receive panel: was this stock paid for with drawer cash? The amount
-  // feeds the shift's expected-cash equation (sql-migrations/009).
-  const [paidFromDrawer, setPaidFromDrawer] = useState(false);
+  // Receive panel: choose the actual funding source. Owner-funded stock does
+  // not create a Cash or M-Pesa movement; drawer and M-Pesa payments do.
+  const [fundingMethod, setFundingMethod] = useState<"drawer" | "mpesa" | "owner">("owner");
   const [paidCost, setPaidCost] = useState("");
   const [barrelQty, setBarrelQty] = useState("");
   const [targetBarrels, setTargetBarrels] = useState(
@@ -154,9 +154,12 @@ export function StockView({
   async function submitRestock(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selected) return;
-    const tillPaid = paidFromDrawer ? Math.round(Number(paidCost) || 0) : 0;
-    if (paidFromDrawer && tillPaid <= 0) {
-      setMessage("Enter the cash paid from the drawer.", "error");
+    const fundedAmount = fundingMethod === "owner" ? 0 : Math.round(Number(paidCost) || 0);
+    if (fundingMethod !== "owner" && fundedAmount <= 0) {
+      setMessage(
+        `Enter the amount paid from ${fundingMethod === "drawer" ? "the drawer" : "M-Pesa"}.`,
+        "error",
+      );
       return;
     }
     setBusy(true);
@@ -167,18 +170,21 @@ export function StockView({
           quantity: Number(quantity),
           note: "",
           operationId: crypto.randomUUID(),
-          paidFromDrawer,
-          paidCost: tillPaid,
+          paidFromDrawer: fundingMethod === "drawer",
+          paidCost: fundedAmount,
+          funding: fundingMethod,
+          occurredAt: Date.now(),
+          shiftId: currentShift?.id,
         },
       });
       setQuantity("");
-      setPaidFromDrawer(false);
+      setFundingMethod("owner");
       setPaidCost("");
       setReceiveOpen(false);
       setMessage(
-        tillPaid > 0
-          ? `Stock received — drawer reduced by ${formatKes(tillPaid)}.`
-          : "Stock received.",
+        fundedAmount > 0
+          ? `Stock received — ${fundingMethod === "drawer" ? "drawer" : "M-Pesa"} reduced by ${formatKes(fundedAmount)}.`
+          : "Stock received; no Cash or M-Pesa movement.",
       );
       await onRefresh();
     } catch (error) {
@@ -604,7 +610,7 @@ export function StockView({
           setReceiveOpen(open);
           if (!open) {
             setQuantity("");
-            setPaidFromDrawer(false);
+            setFundingMethod("owner");
             setPaidCost("");
           }
         }}
@@ -640,20 +646,27 @@ export function StockView({
             </Field>
             <Field label="Paid with">
               <Select
-                value={paidFromDrawer ? "drawer" : "other"}
-                onValueChange={(value) => setPaidFromDrawer(value === "drawer")}
+                value={fundingMethod}
+                onValueChange={(value) => setFundingMethod(value as "drawer" | "mpesa" | "owner")}
               >
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="other">Owner pays (not drawer cash)</SelectItem>
+                  <SelectItem value="owner">Owner pays (no till movement)</SelectItem>
                   <SelectItem value="drawer">Cash from the drawer</SelectItem>
+                  <SelectItem value="mpesa">M-Pesa</SelectItem>
                 </SelectContent>
               </Select>
             </Field>
-            {paidFromDrawer && (
-              <Field label="Cash paid from the drawer · KES">
+            {fundingMethod !== "owner" && (
+              <Field
+                label={
+                  fundingMethod === "drawer"
+                    ? "Cash paid from the drawer · KES"
+                    : "M-Pesa paid · KES"
+                }
+              >
                 <Input
                   type="number"
                   min="1"

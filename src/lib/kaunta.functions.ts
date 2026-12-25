@@ -4,6 +4,13 @@ import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import type { Database, Tables } from "@/integrations/supabase/types";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { normalizeKenyanPhone } from "@/lib/kaunta.rules";
+import type { MoneyStatement } from "@/lib/kaunta.money";
+import {
+  latestClosedRow,
+  visibleChangeForStaff,
+  visibleHandover,
+  visibleShiftRows,
+} from "@/lib/kaunta.shift-privacy";
 import { z } from "zod";
 
 type Db = SupabaseClient<Database>;
@@ -69,6 +76,7 @@ export const getDashboard = createServerFn({ method: "GET" })
         changes: [],
         payments: [],
         announcement: null,
+        handover: null,
       };
     }
 
@@ -91,6 +99,7 @@ export const getDashboard = createServerFn({ method: "GET" })
         changes: [],
         payments: [],
         announcement: null,
+        handover: null,
       };
     }
 
@@ -104,12 +113,14 @@ export const getDashboard = createServerFn({ method: "GET" })
       salesRes,
       staffRes,
       shiftsRes,
+      shiftFallbackRes,
       restocksRes,
       wasteRes,
       stocktakesRes,
       changesRes,
       paymentsRes,
       announcementRes,
+      handoverRes,
       debtSalesRes,
     ] = await Promise.all([
       context.supabase.from("bars").select("*").eq("id", barId).maybeSingle(),
@@ -131,6 +142,8 @@ export const getDashboard = createServerFn({ method: "GET" })
         .order("t", { ascending: false })
         .limit(2000),
       context.supabase.from("staff_roster").select("*").eq("bar_id", barId).order("full_name"),
+      context.supabase.rpc("get_bar_shifts"),
+      // Pre-migration fallback; the RPC is preferred whenever it exists.
       context.supabase
         .from("shifts")
         .select("*")
@@ -174,6 +187,7 @@ export const getDashboard = createServerFn({ method: "GET" })
         .eq("active", true)
         .order("created_at", { ascending: false })
         .limit(1),
+      context.supabase.rpc("get_bar_handover"),
       // Every debt charge ever recorded (pay='deni') — powers the
       // "what they bought" list on the Debts page. A bar's charge
       // history stays small; capped as a guard.
@@ -193,7 +207,6 @@ export const getDashboard = createServerFn({ method: "GET" })
       debtsRes.error,
       salesRes.error,
       staffRes.error,
-      shiftsRes.error,
       restocksRes.error,
       wasteRes.error,
       stocktakesRes.error,
@@ -204,6 +217,28 @@ export const getDashboard = createServerFn({ method: "GET" })
     ];
     if (dataErrors.some(Boolean))
       throw new Error("The bar ledger could not be loaded. Please try again.");
+    if (!Array.isArray(shiftsRes.data) && shiftFallbackRes.error)
+      throw new Error("The bar ledger could not be loaded. Please try again.");
+    const shiftRows = Array.isArray(shiftsRes.data)
+      ? (shiftsRes.data as unknown as Tables<"shifts">[])
+      : Array.isArray(shiftFallbackRes.data)
+        ? (shiftFallbackRes.data as unknown as Tables<"shifts">[])
+        : [];
+
+    const isOwner = role === "owner";
+    // The pre-migration shifts policy allowed every member to read every row.
+    // Filter that fallback to the caller's own rows before sanitizing audit
+    // fields, just as the post-migration RPC does in the database.
+    const visibleShifts = visibleShiftRows(shiftRows, context.userId, isOwner);
+    const visibleChanges = (changesRes.data ?? []).map((change) =>
+      isOwner ? change : visibleChangeForStaff(change, context.userId),
+    );
+    // Counted closing balances are shared for carry-over, but legacy rows are
+    // whitelisted so staff never receive another operator's audit metadata.
+    const fallbackHandover = latestClosedRow(shiftRows);
+    const handover = handoverRes.data
+      ? visibleHandover(handoverRes.data as unknown as Tables<"shifts">, isOwner)
+      : visibleHandover(fallbackHandover, isOwner);
 
     // Owners who picked a plan on the landing page before a subscription row
     // exists: expose that signup choice so the owner desk can preselect it.
@@ -228,13 +263,14 @@ export const getDashboard = createServerFn({ method: "GET" })
       recentSales: salesRes.data ?? [],
       debtSales: debtSalesRes.data ?? [],
       staff: staffRes.data ?? [],
-      shifts: shiftsRes.data ?? [],
+      shifts: visibleShifts,
       restocks: restocksRes.data ?? [],
       waste: wasteRes.data ?? [],
       stocktakes: stocktakesRes.data ?? [],
-      changes: changesRes.data ?? [],
+      changes: visibleChanges,
       payments: paymentsRes.data ?? [],
       announcement: announcementRes.data?.[0] ?? null,
+      handover,
     };
   });
 
@@ -419,11 +455,14 @@ export const recordSale = createServerFn({ method: "POST" })
         phone: z.string().max(20).default(""),
         round: z.string().max(64).default(""),
         operationId: z.string().uuid(),
+        occurredAt: z.number().int().positive().optional(),
+        syncedAt: z.number().int().positive().optional(),
+        shiftId: z.string().max(100).optional(),
       })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
-    const { data: result, error } = await context.supabase.rpc("record_sale", {
+    const { data: result, error } = await context.supabase.rpc("record_sale_timed", {
       p_drink: data.drinkId,
       p_size: data.size,
       p_qty: data.quantity,
@@ -432,6 +471,9 @@ export const recordSale = createServerFn({ method: "POST" })
       p_phone: data.phone,
       p_round: data.round,
       p_oid: data.operationId,
+      p_occurred_at: data.occurredAt ?? null,
+      p_synced_at: data.syncedAt ?? null,
+      p_shift_id: data.shiftId ?? null,
     });
     if (error) throw new Error(error.message);
     return result;
@@ -439,10 +481,28 @@ export const recordSale = createServerFn({ method: "POST" })
 
 export const returnSale = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input) => z.object({ saleId: z.number().int().positive() }).parse(input))
+  .inputValidator((input) =>
+    z
+      .object({
+        saleId: z.number().int().positive(),
+        reason: z.string().max(120).default(""),
+        approvedBy: z.string().max(60).default(""),
+        operationId: z.string().uuid().optional(),
+        occurredAt: z.number().int().positive().optional(),
+        syncedAt: z.number().int().positive().optional(),
+        shiftId: z.string().max(100).optional(),
+      })
+      .parse(input),
+  )
   .handler(async ({ data, context }) => {
-    const { data: result, error } = await context.supabase.rpc("record_return", {
+    const { data: result, error } = await context.supabase.rpc("record_return_timed", {
       p_sale_id: data.saleId,
+      p_reason: data.reason,
+      p_approved_by: data.approvedBy,
+      p_oid: data.operationId ?? crypto.randomUUID(),
+      p_occurred_at: data.occurredAt ?? null,
+      p_synced_at: data.syncedAt ?? null,
+      p_shift_id: data.shiftId ?? null,
     });
     if (error) throw new Error(error.message);
     return result;
@@ -461,17 +521,25 @@ export const recordRestock = createServerFn({ method: "POST" })
         // shift's expected-cash equation (sql-migrations/009).
         paidFromDrawer: z.boolean().default(false),
         paidCost: z.number().int().min(0).max(100_000_000).default(0),
+        funding: z.enum(["drawer", "mpesa", "owner"]).optional(),
+        occurredAt: z.number().int().positive().optional(),
+        syncedAt: z.number().int().positive().optional(),
+        shiftId: z.string().max(100).optional(),
       })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
-    const { data: result, error } = await context.supabase.rpc("record_restock", {
+    const funding = data.funding ?? (data.paidFromDrawer ? "drawer" : "owner");
+    const { data: result, error } = await context.supabase.rpc("record_restock_funded", {
       p_drink: data.drinkId,
       p_qty: data.quantity,
       p_note: data.note,
       p_oid: data.operationId,
-      p_paid_from_drawer: data.paidFromDrawer,
-      p_paid_cost: data.paidCost,
+      p_funding: funding,
+      p_amount: data.paidCost,
+      p_occurred_at: data.occurredAt ?? null,
+      p_synced_at: data.syncedAt ?? null,
+      p_shift_id: data.shiftId ?? null,
     });
     if (error) throw new Error(error.message);
     return result;
@@ -488,14 +556,20 @@ export const recordOwnerCashTake = createServerFn({ method: "POST" })
         amount: z.number().int().positive().max(100_000_000),
         note: z.string().max(120).default(""),
         operationId: z.string().uuid(),
+        occurredAt: z.number().int().positive().optional(),
+        syncedAt: z.number().int().positive().optional(),
+        shiftId: z.string().max(100).optional(),
       })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
-    const { data: result, error } = await context.supabase.rpc("record_owner_cash_take", {
+    const { data: result, error } = await context.supabase.rpc("record_owner_cash_take_timed", {
       p_amount: data.amount,
       p_note: data.note,
       p_oid: data.operationId,
+      p_occurred_at: data.occurredAt ?? null,
+      p_synced_at: data.syncedAt ?? null,
+      p_shift_id: data.shiftId ?? null,
     });
     if (error) throw new Error(error.message);
     return result;
@@ -509,14 +583,24 @@ export const adjustDebt = createServerFn({ method: "POST" })
         name: z.string().trim().min(1).max(60),
         amount: z.number().int().positive().max(10000000),
         action: z.enum(["add", "payment"]),
+        method: z.enum(["cash", "mpesa"]).default("cash"),
+        operationId: z.string().uuid().optional(),
+        occurredAt: z.number().int().positive().optional(),
+        syncedAt: z.number().int().positive().optional(),
+        shiftId: z.string().max(100).optional(),
       })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
-    const { data: result, error } = await context.supabase.rpc("adjust_customer_debt", {
+    const { data: result, error } = await context.supabase.rpc("adjust_customer_debt_timed", {
       p_name: data.name,
       p_amount: data.amount,
       p_action: data.action,
+      p_method: data.method,
+      p_oid: data.operationId ?? crypto.randomUUID(),
+      p_occurred_at: data.occurredAt ?? null,
+      p_synced_at: data.syncedAt ?? null,
+      p_shift_id: data.shiftId ?? null,
     });
     if (error) throw new Error(error.message);
     return result;
@@ -606,14 +690,22 @@ export const saveReturn = createServerFn({ method: "POST" })
         saleId: z.number().int().positive(),
         reason: z.string().max(120).default(""),
         approvedBy: z.string().max(60).default(""),
+        operationId: z.string().uuid().optional(),
+        occurredAt: z.number().int().positive().optional(),
+        syncedAt: z.number().int().positive().optional(),
+        shiftId: z.string().max(100).optional(),
       })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
-    const { data: result, error } = await context.supabase.rpc("save_return", {
+    const { data: result, error } = await context.supabase.rpc("save_return_timed", {
       p_sale_id: data.saleId,
       p_reason: data.reason,
       p_approved_by: data.approvedBy,
+      p_oid: data.operationId ?? crypto.randomUUID(),
+      p_occurred_at: data.occurredAt ?? null,
+      p_synced_at: data.syncedAt ?? null,
+      p_shift_id: data.shiftId ?? null,
     });
     if (error) throw new Error(error.message);
     return result;
@@ -644,7 +736,7 @@ export const setShift = createServerFn({ method: "POST" })
   .inputValidator((input) =>
     z
       .object({
-        action: z.enum(["open", "close"]),
+        action: z.enum(["open", "count", "close"]),
         id: z.string().optional(),
         // Handover extras: numbers (legacy) plus free-text notes such as
         // variance_note, which record_shift requires when counted totals
@@ -660,7 +752,7 @@ export const setShift = createServerFn({ method: "POST" })
     const profile = await getProfile(context.supabase, context.userId);
     const role = await getRole(context.supabase, context.userId);
     if (!profile.bar_id || !role || role === "admin") throw new Error("A bar account is required.");
-    if (data.action === "close" && !data.id) throw new Error("Choose the shift to close.");
+    if (data.action !== "open" && !data.id) throw new Error("Choose the shift to count or close.");
     const { data: result, error } = await context.supabase.rpc("record_shift", {
       p_action: data.action,
       p_id: data.id ?? "",
@@ -1378,4 +1470,98 @@ export const getSalesReport = createServerFn({ method: "GET" })
     // One extra row lets callers tell a capped window from a complete one
     // instead of silently reporting a partial period as full.
     return { sales: rows.slice(0, 4000), truncated: rows.length > 4000 };
+  });
+
+// Owner-only cutover setup. The database derives the bar from the authenticated
+// profile; the client never supplies another bar's opening balances.
+export const setMoneyCutover = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z
+      .object({
+        cutoverAt: z.number().int().positive(),
+        cashOpening: z.number().int().nonnegative(),
+        mpesaOpening: z.number().int().nonnegative(),
+        note: z.string().max(300).default(""),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    await requireBarOwner(context.supabase, context.userId);
+    const { data: result, error } = await context.supabase.rpc("set_money_cutover", {
+      p_cutover_at: data.cutoverAt,
+      p_cash_opening: data.cashOpening,
+      p_mpesa_opening: data.mpesaOpening,
+      p_note: data.note,
+    });
+    if (error) throw new Error(error.message);
+    return result;
+  });
+
+// Manual drawer movements use the same append-only ledger as sales and
+// restocks. The database derives the bar and enforces owner-only categories.
+export const recordMoney = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z
+      .object({
+        category: z.enum([
+          "Cash added",
+          "Staff lunch",
+          "Transport",
+          "Other expense",
+          "M-Pesa charges",
+          "Moved between cash and M-Pesa",
+        ]),
+        account: z.enum(["cash", "mpesa"]),
+        counterAccount: z.enum(["cash", "mpesa"]).optional(),
+        amount: z.number().int().positive().max(100_000_000),
+        note: z.string().trim().min(1).max(300),
+        occurredAt: z.number().int().positive().optional(),
+        syncedAt: z.number().int().positive().optional(),
+        shiftId: z.string().max(100).optional(),
+        operationId: z.string().uuid().optional(),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const { data: result, error } = await context.supabase.rpc("record_money", {
+      p_category: data.category,
+      p_account: data.account,
+      p_counter_account: data.counterAccount ?? null,
+      p_amount: data.amount,
+      p_note: data.note,
+      p_occurred_at: data.occurredAt ?? null,
+      p_synced_at: data.syncedAt ?? null,
+      p_shift_id: data.shiftId ?? null,
+      p_operation_id: data.operationId ?? crypto.randomUUID(),
+    });
+    if (error) throw new Error(error.message);
+    return result;
+  });
+
+// Every money screen uses this one database calculation. It returns both
+// account statements and never accepts a client-provided bar ID.
+export const getMoneyStatement = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z
+      .object({
+        from: z.number().int().nonnegative(),
+        until: z.number().int().positive(),
+      })
+      .refine((input) => input.until > input.from, {
+        message: "The statement end must be after its start.",
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const { barId } = await requireBarOwner(context.supabase, context.userId);
+    const { data: result, error } = await context.supabase.rpc("get_money_statement", {
+      p_bar_id: barId,
+      p_from: data.from,
+      p_until: data.until,
+    });
+    if (error) throw new Error(error.message);
+    return result as unknown as MoneyStatement;
   });

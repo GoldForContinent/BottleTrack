@@ -22,6 +22,8 @@ export const changeCategories: Record<string, "sales" | "money" | "stock" | "shi
   debt_payment: "money",
   debt_writeoff: "money",
   owner_cash_take: "money",
+  money_entry: "money",
+  shift_count: "shifts",
   restock: "stock",
   restock_barrels: "stock",
   set_barrels: "stock",
@@ -94,6 +96,16 @@ export function describeChange(change: ChangeRow, drinks: Drink[]) {
       }
       return { label: "Shift closed", detail: "Handover saved" };
     }
+    case "money_entry":
+      return {
+        label: str("category") || "Money movement",
+        detail: `${str("note")} · ${str("account") === "mpesa" ? "M-Pesa" : "Cash"}`,
+      };
+    case "shift_count":
+      return {
+        label: `Shift count · revision ${num("revision")}`,
+        detail: `Cash ${num("cash")} · M-Pesa ${num("mpesa")} · Debt ${num("debt")}`,
+      };
     case "debt_add":
       return { label: `Debt added · ${str("name")}`, detail: `KES ${num("amount")}` };
     case "debt_payment":
@@ -172,6 +184,10 @@ export function HistoryView({
 }) {
   const returnFn = useServerFn(returnSale);
   const reportFn = useServerFn(getSalesReport);
+  const currentShift = data.shifts.find(
+    (shift) => shift.user_id === data.user.id && shift.close_at === null,
+  );
+  const [returnOperationId, setReturnOperationId] = useState("");
   // Today is the default range; the full loaded history is one toggle away
   // (longer date ranges live in Owner desk → Money).
   const [todayActive, setTodayActive] = useState(true);
@@ -274,10 +290,20 @@ export function HistoryView({
 
   async function confirmReturn() {
     if (!returnTarget) return;
+    const operationId = returnOperationId || crypto.randomUUID();
+    setReturnOperationId(operationId);
     setBusyId(returnTarget.id);
     try {
-      await returnFn({ data: { saleId: returnTarget.id } });
+      await returnFn({
+        data: {
+          saleId: returnTarget.id,
+          operationId,
+          occurredAt: Date.now(),
+          ...(currentShift ? { shiftId: currentShift.id } : {}),
+        },
+      });
       setReturnTarget(null);
+      setReturnOperationId("");
       await onRefresh();
       setMessage("Sale returned and stock restored.");
     } catch (error) {
@@ -374,6 +400,9 @@ export function HistoryView({
                           {isReturn && (
                             <span className="status-chip danger sale-returned">Returned</span>
                           )}
+                          {sale.owner_flagged && (
+                            <span className="status-chip warn">Late sync</span>
+                          )}
                         </strong>
                         <span>
                           {sale.size} × {sale.qty} · {sale.staff || "Staff"}
@@ -397,7 +426,10 @@ export function HistoryView({
                             disabled={busyId === sale.id}
                             aria-label={`Return ${name}`}
                             title="Return this sale"
-                            onClick={() => setReturnTarget(sale)}
+                            onClick={() => {
+                              setReturnOperationId(crypto.randomUUID());
+                              setReturnTarget(sale);
+                            }}
                           >
                             <RotateCcw size={14} />
                           </Button>
@@ -453,7 +485,15 @@ export function HistoryView({
         </>
       )}
 
-      <Dialog open={returnTarget !== null} onOpenChange={(open) => !open && setReturnTarget(null)}>
+      <Dialog
+        open={returnTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setReturnTarget(null);
+            setReturnOperationId("");
+          }
+        }}
+      >
         <DialogContent className="max-w-sm">
           <DialogHeader>
             <DialogTitle>Return this sale?</DialogTitle>
@@ -479,7 +519,14 @@ export function HistoryView({
             undone from here.
           </p>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setReturnTarget(null)}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setReturnTarget(null);
+                setReturnOperationId("");
+              }}
+            >
               Keep sale
             </Button>
             <Button

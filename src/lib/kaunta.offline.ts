@@ -7,6 +7,10 @@ export type PendingSale = {
   phone: string;
   round: string;
   operationId: string;
+  /** Original sale time, retained when the queue syncs later. */
+  occurredAt?: number;
+  /** The shift active when the sale happened, including after it closes. */
+  shiftId?: string;
 };
 
 const DATABASE_NAME = "kaunta-ledger";
@@ -32,7 +36,10 @@ function parseOutbox(value: unknown): PendingSale[] {
       ["cash", "mpesa", "deni", "owner"].includes(String(sale["payment"])) &&
       typeof sale["customer"] === "string" &&
       typeof sale["round"] === "string" &&
-      typeof sale["operationId"] === "string"
+      typeof sale["operationId"] === "string" &&
+      (sale["occurredAt"] === undefined ||
+        (typeof sale["occurredAt"] === "number" && Number.isFinite(sale["occurredAt"]))) &&
+      (sale["shiftId"] === undefined || typeof sale["shiftId"] === "string")
     );
   });
 }

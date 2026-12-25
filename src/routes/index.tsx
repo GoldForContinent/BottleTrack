@@ -13,16 +13,9 @@ import {
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { useServerFn } from "@tanstack/react-start";
-import { PLAN_PRICES_CENTS, formatKes } from "@/lib/kaunta.rules";
 import { staffLogin } from "@/lib/kaunta.functions";
+import { PREPAID_PACKAGES, formatKes } from "@/lib/kaunta.rules";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -59,8 +52,6 @@ function HomePage() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [plan, setPlan] = useState<"small" | "club">("small");
-  const [payMode, setPayMode] = useState<"manual" | "stk">("manual");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [messageKind, setMessageKind] = useState<"error" | "success">("error");
@@ -116,13 +107,7 @@ function HomePage() {
           email: email.trim(),
           password,
           options: {
-            // Carry the landing-page plan choice into account metadata so the
-            // owner desk can preselect it instead of silently dropping it.
-            data: {
-              full_name: name.trim(),
-              plan,
-              pay_mode: payMode,
-            },
+            data: { full_name: name.trim() },
             emailRedirectTo: `${window.location.origin}/app`,
           },
         });
@@ -224,26 +209,23 @@ function HomePage() {
           </div>
           <div className="section-block">
             <div className="section-head">
-              <h2>Simple monthly plans</h2>
-              <p>No card needed to start</p>
+              <h2>Prepaid, pay as you go</h2>
+              <p>Choose the time your bar needs</p>
             </div>
-            <div className="two-up">
-              <div>
-                <p className="metric-label">Small bar</p>
-                <p className="price-highlight">
-                  {formatKes(PLAN_PRICES_CENTS.small / 100)}
-                  <span className="metric-note"> / month</span>
-                </p>
-              </div>
-              <div>
-                <p className="metric-label">Club</p>
-                <p className="price-highlight">
-                  {formatKes(PLAN_PRICES_CENTS.club / 100)}
-                  <span className="metric-note"> / month</span>
-                </p>
-              </div>
+            <div className="feature-list" aria-label="Prepaid package prices">
+              {PREPAID_PACKAGES.map((item) => (
+                <div className="feature-line" key={item.id}>
+                  <PackageCheck size={16} />
+                  <span>
+                    {item.label} · {formatKes(item.amount_ksh)}
+                  </span>
+                </div>
+              ))}
             </div>
-            <p className="field-help">Start with a 7-day trial. Pay by M-Pesa after the trial.</p>
+            <p className="field-help">
+              Choose a package after signup in the owner desk. Pay by M-Pesa; manual payments are
+              reviewed by an administrator.
+            </p>
           </div>
         </section>
 
@@ -367,40 +349,7 @@ function HomePage() {
                   </div>
                 </>
               )}
-              {mode === "signup" && (
-                <>
-                  <div className="form-field">
-                    <label>Plan</label>
-                    <Select
-                      value={plan}
-                      onValueChange={(value) => setPlan(value as "small" | "club")}
-                    >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="small">Small bar · KES 999/month</SelectItem>
-                        <SelectItem value="club">Club · KES 1,999/month</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="form-field">
-                    <label>Payment preference</label>
-                    <Select
-                      value={payMode}
-                      onValueChange={(value) => setPayMode(value as "manual" | "stk")}
-                    >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="manual">Pay Bill + code</SelectItem>
-                        <SelectItem value="stk">M-Pesa prompt</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </>
-              )}
+
               {message && (
                 <div
                   className={`inline-message${messageKind === "success" ? " success" : ""}`}

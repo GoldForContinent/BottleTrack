@@ -1,29 +1,90 @@
 import type { Tables } from "@/integrations/supabase/types";
 
-export const PLAN_PRICES_CENTS = {
-  small: 99_900,
-  club: 199_900,
-} as const;
+export const DAY_MS = 24 * 60 * 60 * 1000;
+export const GRACE_DURATION_MS = 2 * DAY_MS;
+export const SHIFT_GRACE_DURATION_MS = 2 * DAY_MS;
 
-export const TRIAL_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
-export const GRACE_DURATION_MS = 7 * 24 * 60 * 60 * 1000;
+export type SubscriptionStatus =
+  "trial" | "active" | "grace" | "owner_locked" | "shifts_blocked" | "suspended";
 
-export type PlanName = keyof typeof PLAN_PRICES_CENTS;
-export type SubscriptionStatus = "trial" | "active" | "grace" | "suspended";
+export type SubscriptionPackage = {
+  id: string;
+  days: number;
+  amount_ksh: number;
+  label: string;
+};
+
+/** Public marketing mirror of the server catalog in migration 016. */
+export const PREPAID_PACKAGES: readonly SubscriptionPackage[] = [
+  { id: "1d", days: 1, amount_ksh: 35, label: "1 day" },
+  { id: "3d", days: 3, amount_ksh: 105, label: "3 days" },
+  { id: "5d", days: 5, amount_ksh: 175, label: "5 days" },
+  { id: "7d", days: 7, amount_ksh: 240, label: "7 days" },
+  { id: "30d", days: 30, amount_ksh: 999, label: "30 days" },
+];
+
+export type SubscriptionAccess = {
+  end: number;
+  status: SubscriptionStatus;
+  owner_locked: boolean;
+  shifts_blocked: boolean;
+};
+
+/**
+ * The two expiry windows are deliberately different. During the first two
+ * days after expiry the owner can still use reports. During the next two days
+ * reports are locked, but an already-open shift may continue to take sales.
+ * New shifts remain available until the second window closes as well.
+ */
+export function getSubscriptionAccess(
+  trialEndsAt: number | null,
+  currentPeriodEnd: number | null,
+  now: number,
+  storedStatus: string | null = null,
+): SubscriptionAccess {
+  const end = Math.max(trialEndsAt ?? 0, currentPeriodEnd ?? 0);
+  const inactive = (): SubscriptionAccess => ({
+    end: 0,
+    status: "suspended",
+    owner_locked: true,
+    shifts_blocked: true,
+  });
+
+  if (storedStatus === "suspended" || end <= 0) return inactive();
+  if (now <= end) {
+    return {
+      end,
+      status: storedStatus === "trial" && !currentPeriodEnd ? "trial" : "active",
+      owner_locked: false,
+      shifts_blocked: false,
+    };
+  }
+  if (now <= end + GRACE_DURATION_MS) {
+    return { end, status: "grace", owner_locked: false, shifts_blocked: false };
+  }
+  if (now <= end + GRACE_DURATION_MS + SHIFT_GRACE_DURATION_MS) {
+    return { end, status: "owner_locked", owner_locked: true, shifts_blocked: false };
+  }
+  return { end, status: "shifts_blocked", owner_locked: true, shifts_blocked: true };
+}
 
 export function getSubscriptionStatus(
   trialEndsAt: number | null,
   currentPeriodEnd: number | null,
   now: number,
+  storedStatus: string | null = null,
 ): SubscriptionStatus {
-  const trialEnd = trialEndsAt ?? 0;
-  const periodEnd = currentPeriodEnd ?? 0;
+  return getSubscriptionAccess(trialEndsAt, currentPeriodEnd, now, storedStatus).status;
+}
 
-  if (periodEnd > 0 && now <= periodEnd) return "active";
-  if (trialEnd > 0 && now <= trialEnd) return "trial";
-  if (periodEnd > 0 && now <= periodEnd + GRACE_DURATION_MS) return "grace";
-  if (trialEnd > 0 && now <= trialEnd + GRACE_DURATION_MS) return "grace";
-  return "suspended";
+/** Daraja uses the full international number; staff roster codes use the
+ * nine-digit local form returned by normalizeKenyanPhone below. */
+export function normalizeMpesaPhone(value: string): string {
+  const digits = value.replace(/\D/g, "");
+  if (/^07[0-9]{8}$/.test(digits)) return `254${digits.slice(1)}`;
+  if (/^7[0-9]{8}$/.test(digits)) return `254${digits}`;
+  if (/^254[0-9]{9}$/.test(digits)) return digits;
+  return "";
 }
 
 export function formatKes(amount: number): string {

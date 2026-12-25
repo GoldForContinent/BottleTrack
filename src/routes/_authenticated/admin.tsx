@@ -14,14 +14,22 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { supabase } from "@/integrations/supabase/client";
 import {
   adminSetSubscription,
   deleteAnnouncement,
   getAdminDashboard,
+  reviewManualPayment,
   saveAnnouncement,
 } from "@/lib/kaunta.functions";
-import { formatKes, getSubscriptionStatus } from "@/lib/kaunta.rules";
+import { formatKes, getSubscriptionStatus, type SubscriptionStatus } from "@/lib/kaunta.rules";
 
 const adminQuery = queryOptions({
   queryKey: ["kaunta", "admin"],
@@ -57,8 +65,15 @@ export const Route = createFileRoute("/_authenticated/admin")({
 
 function AdminPage() {
   const { data } = useSuspenseQuery({ ...adminQuery, refetchInterval: 30_000 });
+  // Migration 016 adds package columns after the generated client types were
+  // produced. Keep this local adapter explicit rather than editing generated
+  // Supabase types by hand.
+  const payments = data.payments as Array<
+    (typeof data.payments)[number] & { package_id?: string | null; package_days?: number | null }
+  >;
   const queryClient = useQueryClient();
   const updateSubscription = useServerFn(adminSetSubscription);
+  const reviewPaymentFn = useServerFn(reviewManualPayment);
   const saveAnnouncementFn = useServerFn(saveAnnouncement);
   const deleteAnnouncementFn = useServerFn(deleteAnnouncement);
   const [search, setSearch] = useState("");
@@ -66,6 +81,7 @@ function AdminPage() {
   const [resetEmail, setResetEmail] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [reviewPackage, setReviewPackage] = useState<Record<string, string>>({});
 
   const bars = useMemo(
     () =>
@@ -75,19 +91,27 @@ function AdminPage() {
     [data.bars, search],
   );
   const counts = useMemo(() => {
-    const result = { active: 0, trial: 0, grace: 0, suspended: 0 };
+    const result: Record<SubscriptionStatus, number> = {
+      active: 0,
+      trial: 0,
+      grace: 0,
+      owner_locked: 0,
+      shifts_blocked: 0,
+      suspended: 0,
+    };
     data.subscriptions.forEach((subscription) => {
       result[
         getSubscriptionStatus(
           subscription.trial_ends_at,
           subscription.current_period_end,
           Date.now(),
+          subscription.status,
         )
       ] += 1;
     });
     return result;
   }, [data.subscriptions]);
-  const totalPaid = data.payments
+  const totalPaid = payments
     .filter((payment) => payment.status === "paid")
     .reduce((sum, payment) => sum + payment.amount, 0);
   const todayStart = new Date();
@@ -101,11 +125,7 @@ function AdminPage() {
     await queryClient.invalidateQueries({ queryKey: ["kaunta", "admin"] });
   }
 
-  async function changeStatus(
-    barId: string,
-    action: "trial" | "activate" | "suspend" | "renew",
-    days = 30,
-  ) {
+  async function changeStatus(barId: string, action: "activate" | "suspend" | "renew", days = 30) {
     setBusy(true);
     setMessage("");
     try {
@@ -119,19 +139,27 @@ function AdminPage() {
     }
   }
 
-  async function setPrice(barId: string, value: string) {
-    const priceKsh = Number(value);
-    if (!Number.isInteger(priceKsh) || priceKsh <= 0) {
-      setMessage("Enter a monthly price greater than zero.");
-      return;
-    }
+  async function reviewPayment(
+    paymentId: string,
+    action: "approve" | "reject",
+    packageId?: string,
+  ) {
+    const reason =
+      action === "reject"
+        ? (window.prompt("Reason for rejecting this payment (optional)") ?? "")
+        : "";
     setBusy(true);
+    setMessage("");
     try {
-      await updateSubscription({ data: { barId, action: "price", priceKsh } });
-      setMessage("Monthly price updated.");
+      await reviewPaymentFn({
+        data: { paymentId, action, reason, ...(packageId ? { packageId } : {}) },
+      });
+      setMessage(
+        action === "approve" ? "Payment approved and package applied." : "Payment rejected.",
+      );
       await refresh();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not change the price.");
+      setMessage(error instanceof Error ? error.message : "Could not review the payment.");
     } finally {
       setBusy(false);
     }
@@ -218,14 +246,14 @@ function AdminPage() {
           <Metric label="Total bars" value={String(data.bars.length)} note="Registered" />
           <Metric label="Active" value={String(counts.active)} note="Paid subscriptions" />
           <Metric
-            label="Trial / grace"
-            value={`${counts.trial} / ${counts.grace}`}
-            note="Time-limited access"
+            label="Grace / locked"
+            value={`${counts.grace} / ${counts.owner_locked + counts.shifts_blocked}`}
+            note={`${counts.suspended} suspended`}
           />
           <Metric
             label="Paid revenue"
             value={formatKes(totalPaid)}
-            note={`${data.payments.filter((payment) => payment.status === "paid").length} payments`}
+            note={`${payments.filter((payment) => payment.status === "paid").length} payments`}
           />
         </div>
         <div className="content-columns">
@@ -259,6 +287,7 @@ function AdminPage() {
                         subscription.trial_ends_at,
                         subscription.current_period_end,
                         Date.now(),
+                        subscription.status,
                       )
                     : "suspended";
                   return (
@@ -272,7 +301,7 @@ function AdminPage() {
                           </span>
                         </div>
                         <span
-                          className={`status-chip${status === "active" ? " online" : status === "suspended" ? " danger" : " warn"}`}
+                          className={`status-chip${status === "active" ? " online" : status === "suspended" || status === "shifts_blocked" ? " danger" : " warn"}`}
                         >
                           {status}
                         </span>
@@ -306,14 +335,6 @@ function AdminPage() {
                           size="sm"
                           variant="outline"
                           disabled={busy}
-                          onClick={() => void changeStatus(bar.id, "trial")}
-                        >
-                          Trial
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={busy}
                           onClick={() => void changeStatus(bar.id, "activate")}
                         >
                           Activate
@@ -329,10 +350,6 @@ function AdminPage() {
                         >
                           Suspend
                         </Button>
-                        <PriceEditor
-                          price={subscription ? Math.round(subscription.price_cents / 100) : 999}
-                          onSave={(value) => void setPrice(bar.id, value)}
-                        />
                       </div>
                     </div>
                   );
@@ -349,11 +366,11 @@ function AdminPage() {
                 </div>
                 <CircleDollarSign size={18} />
               </div>
-              {data.payments.length === 0 ? (
+              {payments.length === 0 ? (
                 <EmptyNote>No payments have been recorded.</EmptyNote>
               ) : (
                 <div className="data-list">
-                  {data.payments.slice(0, 30).map((payment) => (
+                  {payments.slice(0, 30).map((payment) => (
                     <div className="data-row" key={payment.id}>
                       <div className="data-row-main">
                         <strong>
@@ -371,6 +388,74 @@ function AdminPage() {
                         <span className="metric-note">
                           {new Date(payment.created_at).toLocaleDateString("en-KE")}
                         </span>
+                        {payment.status === "pending" && payment.verified_by === "stk" && (
+                          <p className="field-help mt-2">
+                            STK payment: completion requires Daraja verification.
+                          </p>
+                        )}
+                        {payment.status === "pending" && payment.verified_by !== "stk" && (
+                          <div className="mt-2 space-y-2">
+                            {!payment.package_id && (
+                              <Select
+                                value={reviewPackage[payment.id] ?? "choose"}
+                                onValueChange={(value) =>
+                                  setReviewPackage((current) => ({
+                                    ...current,
+                                    [payment.id]: value,
+                                  }))
+                                }
+                              >
+                                <SelectTrigger aria-label={`Package for payment ${payment.id}`}>
+                                  <SelectValue placeholder="Choose package" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="choose" disabled>
+                                    Choose a package
+                                  </SelectItem>
+                                  {data.packages.map((item) => (
+                                    <SelectItem key={item.id} value={item.id}>
+                                      {item.label} · {formatKes(item.amount_ksh)}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            )}
+                            <p className="field-help">
+                              {payment.package_id
+                                ? "This manual payment will use its original package."
+                                : "Legacy rows need an explicit package; no access changes until review."}
+                            </p>
+                            <div className="button-row mt-2">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={
+                                  busy ||
+                                  (!payment.package_id &&
+                                    (!reviewPackage[payment.id] ||
+                                      reviewPackage[payment.id] === "choose"))
+                                }
+                                onClick={() =>
+                                  void reviewPayment(
+                                    payment.id,
+                                    "approve",
+                                    payment.package_id ? undefined : reviewPackage[payment.id],
+                                  )
+                                }
+                              >
+                                Approve
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="destructive"
+                                disabled={busy}
+                                onClick={() => void reviewPayment(payment.id, "reject")}
+                              >
+                                Reject
+                              </Button>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -449,31 +534,6 @@ function AdminPage() {
         </div>
       </main>
     </div>
-  );
-}
-
-function PriceEditor({ price, onSave }: { price: number; onSave: (value: string) => void }) {
-  const [value, setValue] = useState(String(price));
-  return (
-    <form
-      className="button-row"
-      onSubmit={(event) => {
-        event.preventDefault();
-        onSave(value);
-      }}
-    >
-      <Input
-        aria-label="Monthly price in KES"
-        className="w-24"
-        type="number"
-        min="1"
-        value={value}
-        onChange={(event) => setValue(event.target.value)}
-      />
-      <Button size="sm" variant="outline" type="submit">
-        Set price
-      </Button>
-    </form>
   );
 }
 

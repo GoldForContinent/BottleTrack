@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/select";
 import { recordOwnerCashTake } from "@/lib/kaunta.functions";
 import { formatKes, portionOptions, portionPour, stockUnits } from "@/lib/kaunta.rules";
+import { MoneySheet } from "./money";
 import {
   type Dashboard,
   type Drink,
@@ -84,6 +85,9 @@ export function CounterView({
   onRefresh: () => Promise<void>;
 }) {
   const ownerCashTakeFn = useServerFn(recordOwnerCashTake);
+  const currentShift = data.shifts.find(
+    (shift) => shift.user_id === data.user.id && shift.close_at === null,
+  );
   const [filter, setFilter] = useState("");
   const [tab, setTab] = useState<CatalogTab>("popular");
   // Multi-portion products open a big-button picker instead of adding blind.
@@ -275,7 +279,13 @@ export function CounterView({
     setCashTakeMsg(null);
     try {
       await ownerCashTakeFn({
-        data: { amount, note: cashTakeNote.trim(), operationId: crypto.randomUUID() },
+        data: {
+          amount,
+          note: cashTakeNote.trim(),
+          operationId: crypto.randomUUID(),
+          occurredAt: Date.now(),
+          shiftId: currentShift?.id,
+        },
       });
       setCashTakeAmount("");
       setCashTakeNote("");
@@ -541,6 +551,7 @@ export function CounterView({
                   Drawer
                 </Button>
               )}
+              <MoneySheet data={data} role={role} onRefresh={onRefresh} />
             </div>
             <div className="counter-tabs" role="tablist" aria-label="Product categories">
               {catalogTabs.map((item) => (

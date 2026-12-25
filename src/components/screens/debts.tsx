@@ -4,6 +4,13 @@ import { ChevronRight, Phone, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { adjustDebt, setDebtPhone } from "@/lib/kaunta.functions";
 import { formatKes } from "@/lib/kaunta.rules";
 import { type Dashboard, Field, EmptyNote } from "./shared";
@@ -23,6 +30,8 @@ export function DebtsView({
   const [name, setName] = useState("");
   const [amount, setAmount] = useState("");
   const [action, setAction] = useState<"add" | "payment">("payment");
+  const [method, setMethod] = useState<"cash" | "mpesa">("cash");
+  const [operationId, setOperationId] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   // Optional debtor phone — saved separately from the payment form.
@@ -40,6 +49,9 @@ export function DebtsView({
   }, []);
 
   const customers = data.debts.filter((debt) => debt.amount > 0);
+  const currentShift = data.shifts.find(
+    (shift) => shift.user_id === data.user.id && shift.close_at === null,
+  );
   const total = customers.reduce((sum, debt) => sum + debt.amount, 0);
   const activeCustomer =
     sheet?.kind === "customer"
@@ -50,6 +62,8 @@ export function DebtsView({
     setName(debtName);
     setAmount("");
     setAction("payment");
+    setMethod("cash");
+    setOperationId(crypto.randomUUID());
     setMessage("");
     setPhoneDraft(customers.find((debt) => debt.name === debtName)?.phone ?? "");
     setSheet({ kind: "customer", name: debtName });
@@ -59,6 +73,8 @@ export function DebtsView({
     setName("");
     setAmount("");
     setAction("add");
+    setMethod("cash");
+    setOperationId(crypto.randomUUID());
     setMessage("");
     setSheet({ kind: "new" });
   }
@@ -68,8 +84,19 @@ export function DebtsView({
     setBusy(true);
     setMessage("");
     try {
-      await adjustFn({ data: { name, amount: Number(amount), action } });
+      await adjustFn({
+        data: {
+          name,
+          amount: Number(amount),
+          action,
+          method,
+          operationId: operationId || crypto.randomUUID(),
+          occurredAt: Date.now(),
+          shiftId: currentShift?.id,
+        },
+      });
       setAmount("");
+      setOperationId(crypto.randomUUID());
       setSheet(null);
       setMessage(action === "add" ? "Debt added." : "Payment recorded.");
       await onRefresh();
@@ -263,6 +290,22 @@ export function DebtsView({
                 Payment received
               </button>
             </div>
+            {action === "payment" && (
+              <Field label="Payment method">
+                <Select
+                  value={method}
+                  onValueChange={(value) => setMethod(value as "cash" | "mpesa")}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="cash">Cash</SelectItem>
+                    <SelectItem value="mpesa">M-Pesa</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+            )}
             <Field label="Amount · KES">
               <Input
                 value={amount}

@@ -178,6 +178,7 @@ function AppPage() {
   const currentShift = data.shifts.find(
     (shift) => shift.user_id === data.user.id && shift.close_at === null,
   );
+  const phase2Shift = currentShift?.open_cash !== null && currentShift?.open_cash !== undefined;
   const [clockTick, setClockTick] = useState(() => Date.now());
   useEffect(() => {
     if (!currentShift) return;
@@ -193,10 +194,12 @@ function AppPage() {
   // the customer when the bartender is away.
   const [debtPhone, setDebtPhone] = useState("");
   const [closeShiftOpen, setCloseShiftOpen] = useState(false);
+  const [staffCountSaved, setStaffCountSaved] = useState(false);
   const [startShiftOpen, setStartShiftOpen] = useState(false);
   // Optional change money placed in the drawer when the shift opens —
   // recorded once at open so it cannot be edited later at close.
   const [openFloat, setOpenFloat] = useState("");
+  const [openMpesa, setOpenMpesa] = useState("");
   // Counted-till fields start blank (a hard-coded "0" could not be erased
   // on some keyboards) and are pre-filled from shift_expected_totals when
   // the close form opens.
@@ -247,13 +250,14 @@ function AppPage() {
   // before Start shift — nothing is recorded without that confirmation.
   const floatSuggestedRef = useRef(false);
   useEffect(() => {
-    if (floatSuggestedRef.current || openFloat !== "") return;
-    const carried = data.shifts.find((shift) => shift.close_at !== null)?.close_cash;
-    if (carried !== null && carried !== undefined) {
+    if (floatSuggestedRef.current || openFloat !== "" || openMpesa !== "") return;
+    const handover = data.handover;
+    if (handover) {
       floatSuggestedRef.current = true;
-      setOpenFloat(String(carried));
+      setOpenFloat(handover.close_cash === null ? "" : String(handover.close_cash));
+      setOpenMpesa(handover.close_mpesa === null ? "" : String(handover.close_mpesa));
     }
-  }, [data.shifts, openFloat]);
+  }, [data.handover, openFloat, openMpesa]);
 
   const storageKey = `kaunta:outbox:${data.user.id}:${data.bar?.id ?? "setup"}`;
 
@@ -392,6 +396,8 @@ function AppPage() {
     setBusy(true);
     setNotice("");
     const receipt = { total: roundTotal, pay: payment, count: round.length };
+    const occurredAt = Date.now();
+    const shiftId = currentShift?.id;
     const sales = round.map((item) => ({
       drinkId: item.drinkId,
       size: item.size,
@@ -401,6 +407,8 @@ function AppPage() {
       phone: debtPhone.trim(),
       round: roundId,
       operationId: item.operationId,
+      occurredAt,
+      ...(shiftId ? { shiftId } : {}),
     }));
     if (!navigator.onLine) {
       await queueOffline(sales);
@@ -495,7 +503,7 @@ function AppPage() {
 
   // Most recent closed shift on this bar — the drawer handover the next
   // operator inherits, shown before they start their own shift.
-  const previousHandover = data.shifts.find((shift) => shift.close_at !== null);
+  const previousHandover = data.handover;
   const dayStart = new Date();
   dayStart.setHours(0, 0, 0, 0);
   const salesToday = data.recentSales.filter(
@@ -534,8 +542,20 @@ function AppPage() {
     const opening = !closeShiftOpen;
     setCloseShiftOpen(opening);
     if (opening && currentShift) {
-      // Pre-fill the counted fields with what the system expects — the
-      // operator corrects to the physical count.
+      if (role === "staff") {
+        // Staff enter a physical count first. Expected balances are not
+        // sent to the browser until that count has been submitted.
+        setCloseExpected(null);
+        setCloseCash("");
+        setCloseMpesa("");
+        setCloseDebt("");
+        setVarianceNote("");
+        setNoteShown(false);
+        setExpectedSettled(true);
+        setStaffCountSaved(false);
+        return;
+      }
+      // Owners may pre-fill expectations; staff use the count-first flow.
       setExpectedSettled(false);
       setNoteShown(false);
       const shiftId = currentShift.id;
@@ -610,21 +630,76 @@ function AppPage() {
     }
   }
 
+  async function submitShiftCount() {
+    if (!currentShift) return;
+    setBusy(true);
+    setNotice("");
+    try {
+      let result = (await setShiftFn({
+        data: {
+          action: "count",
+          id: currentShift.id,
+          cash: Number(closeCash) || 0,
+          mpesa: Number(closeMpesa) || 0,
+          debt: Number(closeDebt) || 0,
+          counts: {
+            operation_id: crypto.randomUUID(),
+            reason: varianceNote.trim() || "Physical count",
+          },
+        },
+      })) as {
+        expected_cash?: number;
+        expected_mpesa?: number;
+        expected_debt?: number;
+        expected_deni?: number;
+        till_restocks?: number;
+        owner_cash?: number;
+      };
+      if (typeof result.expected_cash !== "number") {
+        result = await shiftExpectedFn({ data: { shiftId: currentShift.id } });
+      }
+      setCloseExpected({
+        cash: Number(result.expected_cash ?? 0),
+        mpesa: Number(result.expected_mpesa ?? 0),
+        deni: Number(result.expected_debt ?? result.expected_deni ?? 0),
+        till: Number(result.till_restocks ?? 0),
+        owner: Number(result.owner_cash ?? 0),
+      });
+      setExpectedSettled(true);
+      setNoteShown(false);
+      setStaffCountSaved(true);
+      setNotice("Count saved. Expected totals are now available for review.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not save the count.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function openShift() {
     setBusy(true);
     try {
       const floatAmount = Math.max(0, Number(openFloat) || 0);
+      const mpesaAmount = Math.max(0, Number(openMpesa) || 0);
       await setShiftFn({
         data: {
           action: "open",
-          counts: floatAmount > 0 ? { open_float: floatAmount } : {},
+          counts: {
+            cash: floatAmount,
+            mpesa: mpesaAmount,
+            // Legacy bars use this field; Phase 2 uses the physical cash count.
+            open_float: floatAmount,
+          },
         },
       });
       setOpenFloat("");
+      setOpenMpesa("");
       setStartShiftOpen(false);
       await refresh();
       setNotice(
-        floatAmount > 0 ? `Shift opened with a KES ${floatAmount} float.` : "Shift opened.",
+        floatAmount > 0 || mpesaAmount > 0
+          ? `Shift opened with Cash ${formatKes(floatAmount)} and M-Pesa ${formatKes(mpesaAmount)}.`
+          : "Shift opened with a zero opening count.",
       );
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Could not open the shift.");
@@ -849,7 +924,13 @@ function AppPage() {
                   </p>
                   {/* The lookup failing used to degrade silently — the
                       form just looked empty. Say it out loud instead. */}
-                  {expectedSettled && closeExpected === null && (
+                  {expectedSettled && closeExpected === null && role === "staff" && (
+                    <p className="supporting-copy wide">
+                      Enter your physical counts, then choose Save count. Expected Cash and M-Pesa
+                      stay hidden until that count is submitted.
+                    </p>
+                  )}
+                  {expectedSettled && closeExpected === null && role === "owner" && (
                     <p className="supporting-copy wide">
                       <span className="status-chip warn">Expected totals unavailable</span> The
                       system couldn't pre-fill this time — count each total yourself.
@@ -907,8 +988,23 @@ function AppPage() {
                     </Field>
                   )}
                   <div className="wide button-row">
-                    <Button type="submit" disabled={busy}>
-                      Save handover
+                    {role === "staff" && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => void submitShiftCount()}
+                      >
+                        Save count
+                      </Button>
+                    )}
+                    <Button
+                      type="submit"
+                      disabled={busy || (role === "staff" && phase2Shift && !staffCountSaved)}
+                    >
+                      {role === "staff" && phase2Shift && !staffCountSaved
+                        ? "Save count first"
+                        : "Save handover"}
                     </Button>
                     <Button
                       type="button"
@@ -929,19 +1025,35 @@ function AppPage() {
                 <DialogTitle>Start shift</DialogTitle>
               </DialogHeader>
               <p className="supporting-copy">
-                Opening float is the cash the drawer starts with — enter what is physically in the
-                till, or leave it empty.
+                Enter the physical opening counts. Cash is carried into the drawer once; M-Pesa is
+                recorded separately for the money ledger.
               </p>
-              <Input
-                type="number"
-                min="0"
-                inputMode="numeric"
-                placeholder="Float KES"
-                aria-label="Opening float in KES"
-                value={openFloat}
-                onFocus={(event) => event.currentTarget.select()}
-                onChange={(event) => setOpenFloat(event.target.value)}
-              />
+              <div className="form-grid">
+                <Field label="Opening Cash / float · KES">
+                  <Input
+                    type="number"
+                    min="0"
+                    inputMode="numeric"
+                    placeholder="0"
+                    aria-label="Opening Cash in KES"
+                    value={openFloat}
+                    onFocus={(event) => event.currentTarget.select()}
+                    onChange={(event) => setOpenFloat(event.target.value)}
+                  />
+                </Field>
+                <Field label="Opening M-Pesa · KES">
+                  <Input
+                    type="number"
+                    min="0"
+                    inputMode="numeric"
+                    placeholder="0"
+                    aria-label="Opening M-Pesa in KES"
+                    value={openMpesa}
+                    onFocus={(event) => event.currentTarget.select()}
+                    onChange={(event) => setOpenMpesa(event.target.value)}
+                  />
+                </Field>
+              </div>
               <DialogFooter>
                 <Button type="button" variant="outline" onClick={() => setStartShiftOpen(false)}>
                   Cancel

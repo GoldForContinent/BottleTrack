@@ -75,6 +75,44 @@ export type Database = {
           },
         ]
       }
+      bar_money_cutover: {
+        Row: {
+          bar_id: string
+          cutover_at: number
+          cash_opening: number
+          mpesa_opening: number
+          counted_by: string
+          note: string
+          created_at: number
+        }
+        Insert: {
+          bar_id: string
+          cutover_at: number
+          cash_opening: number
+          mpesa_opening: number
+          counted_by: string
+          note?: string
+          created_at?: number
+        }
+        Update: {
+          bar_id?: string
+          cutover_at?: number
+          cash_opening?: number
+          mpesa_opening?: number
+          counted_by?: string
+          note?: string
+          created_at?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "bar_money_cutover_bar_id_fkey"
+            columns: ["bar_id"]
+            isOneToOne: true
+            referencedRelation: "bars"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       bars: {
         Row: {
           created_at: number
@@ -159,18 +197,24 @@ export type Database = {
         Row: {
           amount: number
           bar_id: string
+          first_at: number | null
+          last_at: number | null
           name: string
           phone: string | null
         }
         Insert: {
           amount?: number
           bar_id: string
+          first_at?: number | null
+          last_at?: number | null
           name: string
           phone?: string | null
         }
         Update: {
           amount?: number
           bar_id?: string
+          first_at?: number | null
+          last_at?: number | null
           name?: string
           phone?: string | null
         }
@@ -394,6 +438,60 @@ export type Database = {
           },
         ]
       }
+      money_entries: {
+        Row: {
+          id: number
+          bar_id: string
+          account: string
+          counter_account: string | null
+          amount: number
+          category: string
+          note: string
+          reason: string
+          user_id: string
+          user_name: string
+          shift_id: string | null
+          occurred_at: number
+          synced_at: number
+          source_type: string
+          source_id: string
+          operation_id: string | null
+          reverses_id: number | null
+          owner_flagged: boolean
+          created_at: number
+        }
+        Insert: {
+          id?: number
+          bar_id: string
+          account: string
+          counter_account?: string | null
+          amount: number
+          category: string
+          note?: string
+          reason?: string
+          user_id?: string
+          user_name?: string
+          shift_id?: string | null
+          occurred_at: number
+          synced_at?: number
+          source_type: string
+          source_id: string
+          operation_id?: string | null
+          reverses_id?: number | null
+          owner_flagged?: boolean
+          created_at?: number
+        }
+        Update: never
+        Relationships: [
+          {
+            foreignKeyName: "money_entries_bar_id_fkey"
+            columns: ["bar_id"]
+            isOneToOne: false
+            referencedRelation: "bars"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       regs: {
         Row: {
           bar_id: string
@@ -424,29 +522,59 @@ export type Database = {
         Row: {
           bar_id: string
           drink: string
+          funding_amount: number
+          funding_method: string
           id: string
+          note: string
+          operation_id: string | null
           paid_cost: number
           paid_from_drawer: boolean
           qty: number
+          staff: string
+          shift_id: string | null
+          supplier: string
+          synced_at: number | null
           t: number
+          uid: string
+          unit_cost: number | null
         }
         Insert: {
           bar_id: string
           drink: string
+          funding_amount?: number
+          funding_method?: string
           id?: string
+          note?: string
+          operation_id?: string | null
           paid_cost?: number
           paid_from_drawer?: boolean
           qty: number
+          staff?: string
+          shift_id?: string | null
+          supplier?: string
+          synced_at?: number | null
           t: number
+          uid?: string
+          unit_cost?: number | null
         }
         Update: {
           bar_id?: string
           drink?: string
+          funding_amount?: number
+          funding_method?: string
           id?: string
+          note?: string
+          operation_id?: string | null
           paid_cost?: number
           paid_from_drawer?: boolean
           qty?: number
+          staff?: string
+          shift_id?: string | null
+          supplier?: string
+          synced_at?: number | null
           t?: number
+          uid?: string
+          unit_cost?: number | null
         }
         Relationships: [
           {
@@ -465,14 +593,18 @@ export type Database = {
           drink: string
           id: number
           note: string
+          operation_id: string | null
+          owner_flagged: boolean
           pay: string
           pour_ml: number | null
           price: number
           qty: number
           reverses_id: number | null
           round: string
+          shift_id: string | null
           size: string
           staff: string
+          synced_at: number | null
           t: number
           uid: string
           who: string
@@ -483,14 +615,18 @@ export type Database = {
           drink: string
           id?: number
           note?: string
+          operation_id?: string | null
+          owner_flagged?: boolean
           pay: string
           pour_ml?: number | null
           price: number
           qty?: number
           reverses_id?: number | null
           round?: string
+          shift_id?: string | null
           size?: string
           staff?: string
+          synced_at?: number | null
           t: number
           uid?: string
           who?: string
@@ -501,14 +637,18 @@ export type Database = {
           drink?: string
           id?: number
           note?: string
+          operation_id?: string | null
+          owner_flagged?: boolean
           pay?: string
           pour_ml?: number | null
           price?: number
           qty?: number
           reverses_id?: number | null
           round?: string
+          shift_id?: string | null
           size?: string
           staff?: string
+          synced_at?: number | null
           t?: number
           uid?: string
           who?: string
@@ -540,7 +680,13 @@ export type Database = {
           close_mpesa: number | null
           id: string
           open_at: number
+          open_cash: number | null
+          open_counted_at: number | null
+          open_debt: number | null
           open_float: number
+          open_mpesa: number | null
+          open_reason: string
+          count_revision: number
           user_id: string
           user_name: string
         }
@@ -553,7 +699,13 @@ export type Database = {
           close_mpesa?: number | null
           id?: string
           open_at: number
+          open_cash?: number | null
+          open_counted_at?: number | null
+          open_debt?: number | null
           open_float?: number
+          open_mpesa?: number | null
+          open_reason?: string
+          count_revision?: number
           user_id?: string
           user_name?: string
         }
@@ -566,6 +718,13 @@ export type Database = {
           close_mpesa?: number | null
           id?: string
           open_at?: number
+          open_cash?: number | null
+          open_counted_at?: number | null
+          open_debt?: number | null
+          open_float?: number
+          open_mpesa?: number | null
+          open_reason?: string
+          count_revision?: number
           user_id?: string
           user_name?: string
         }
@@ -792,8 +951,72 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      append_money_entry: {
+        Args: {
+          p_bar_id: string
+          p_account: string
+          p_amount: number
+          p_category: string
+          p_occurred_at: number
+          p_source_type: string
+          p_source_id: string
+          p_counter_account?: string | null
+          p_note?: string
+          p_reason?: string
+          p_user_id?: string
+          p_user_name?: string
+          p_shift_id?: string | null
+          p_synced_at?: number | null
+          p_operation_id?: string | null
+          p_reverses_id?: number | null
+          p_owner_flagged?: boolean
+        }
+        Returns: number
+      }
+      get_bar_handover: { Args: never; Returns: Json }
+      get_bar_shifts: { Args: never; Returns: Json }
+      get_money_statement: {
+        Args: { p_bar_id: string; p_from: number; p_until: number }
+        Returns: Json
+      }
+      set_money_cutover: {
+        Args: {
+          p_cutover_at: number
+          p_cash_opening: number
+          p_mpesa_opening: number
+          p_note?: string
+        }
+        Returns: Json
+      }
       adjust_customer_debt: {
         Args: { p_action: string; p_amount: number; p_method?: string; p_name: string }
+        Returns: Json
+      }
+      adjust_customer_debt_timed: {
+        Args: {
+          p_action: string
+          p_amount: number
+          p_method?: string
+          p_name: string
+          p_oid?: string
+          p_occurred_at?: number | null
+          p_synced_at?: number | null
+          p_shift_id?: string | null
+        }
+        Returns: Json
+      }
+      record_money: {
+        Args: {
+          p_account: string
+          p_amount: number
+          p_category: string
+          p_counter_account?: string | null
+          p_note?: string
+          p_occurred_at?: number | null
+          p_operation_id?: string
+          p_shift_id?: string | null
+          p_synced_at?: number | null
+        }
         Returns: Json
       }
       set_debt_phone: {
@@ -845,6 +1068,17 @@ export type Database = {
         Args: { p_amount: number; p_note?: string; p_oid?: string }
         Returns: Json
       }
+      record_owner_cash_take_timed: {
+        Args: {
+          p_amount: number
+          p_note?: string
+          p_oid?: string
+          p_occurred_at?: number | null
+          p_shift_id?: string | null
+          p_synced_at?: number | null
+        }
+        Returns: Json
+      }
       record_restock: {
         Args: {
           p_drink: string
@@ -858,15 +1092,60 @@ export type Database = {
         }
         Returns: Json
       }
+      record_restock_funded: {
+        Args: {
+          p_amount?: number
+          p_drink: string
+          p_funding?: string
+          p_note?: string
+          p_oid?: string
+          p_occurred_at?: number | null
+          p_qty: number
+          p_shift_id?: string | null
+          p_supplier?: string
+          p_synced_at?: number | null
+          p_unit_cost?: number | null
+        }
+        Returns: Json
+      }
       record_return: { Args: { p_sale_id: number }; Returns: Json }
+      record_return_timed: {
+        Args: {
+          p_sale_id: number
+          p_reason?: string
+          p_approved_by?: string
+          p_oid?: string
+          p_occurred_at?: number | null
+          p_synced_at?: number | null
+          p_shift_id?: string | null
+        }
+        Returns: Json
+      }
       record_sale: {
         Args: {
           p_drink: string
           p_oid?: string
           p_pay: string
+          p_phone?: string
           p_qty: number
           p_round?: string
           p_size: string
+          p_who?: string
+        }
+        Returns: Json
+      }
+      record_sale_timed: {
+        Args: {
+          p_drink: string
+          p_oid?: string
+          p_occurred_at?: number | null
+          p_pay: string
+          p_phone?: string
+          p_qty: number
+          p_round?: string
+          p_shift_id?: string | null
+          p_size: string
+          p_synced_at?: number | null
           p_who?: string
         }
         Returns: Json
@@ -901,8 +1180,24 @@ export type Database = {
         Args: { p_approved_by?: string; p_reason: string; p_sale_id: number }
         Returns: Json
       }
+      save_return_timed: {
+        Args: {
+          p_sale_id: number
+          p_reason?: string
+          p_approved_by?: string
+          p_oid?: string
+          p_occurred_at?: number | null
+          p_synced_at?: number | null
+          p_shift_id?: string | null
+        }
+        Returns: Json
+      }
       save_stocktake: {
         Args: { p_counts: Json; p_note?: string; p_set_shelf?: boolean }
+        Returns: Json
+      }
+      shift_count_revisions_for_shift: {
+        Args: { p_shift_id: string }
         Returns: Json
       }
       shift_expected_totals: {

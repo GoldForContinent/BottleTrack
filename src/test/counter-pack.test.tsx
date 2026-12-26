@@ -120,4 +120,31 @@ describe("Counter pack stock guards", () => {
     expect(setRound).toHaveBeenCalledOnce();
     expect(setRound.mock.calls[0]?.[0][1]).toMatchObject({ quantity: 4 });
   });
+
+  it("shows a spinner while the sale is being recorded", () => {
+    render(
+      <CounterView
+        data={data}
+        role="staff"
+        round={round}
+        setRound={vi.fn()}
+        roundId="round-1"
+        setRoundId={vi.fn()}
+        payment="cash"
+        setPayment={vi.fn()}
+        customer=""
+        setCustomer={vi.fn()}
+        debtPhone=""
+        setDebtPhone={vi.fn()}
+        onCharge={vi.fn()}
+        busy
+        shiftOpen
+        onRefresh={vi.fn()}
+      />,
+    );
+
+    const chargeButton = screen.getByRole("button", { name: /Recording/ });
+    expect(chargeButton).toHaveAttribute("aria-busy", "true");
+    expect(chargeButton.querySelector("svg.animate-spin")).not.toBeNull();
+  });
 });

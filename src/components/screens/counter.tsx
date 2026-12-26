@@ -1,6 +1,15 @@
 import { useMemo, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { Banknote, CircleDollarSign, Minus, Plus, Smartphone, UserRound, X } from "lucide-react";
+import {
+  Banknote,
+  CircleDollarSign,
+  LoaderCircle,
+  Minus,
+  Plus,
+  Smartphone,
+  UserRound,
+  X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -529,8 +538,18 @@ export function CounterView({
           className="charge-button"
           onClick={onCharge}
           disabled={busy || !shiftOpen || round.length === 0}
+          aria-busy={busy}
         >
-          {busy ? "Recording…" : shiftOpen ? "Charge" : "Start a shift first"}
+          {busy ? (
+            <>
+              <LoaderCircle className="animate-spin" aria-hidden="true" />
+              Recording…
+            </>
+          ) : shiftOpen ? (
+            "Charge"
+          ) : (
+            "Start a shift first"
+          )}
         </Button>
       </div>
     </>

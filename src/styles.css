@@ -1439,6 +1439,37 @@
   .stock-sheet .stock-sheet-body {
     min-height: 0;
     overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .product-sheet {
+    display: flex;
+    flex-direction: column;
+    max-height: 100vh;
+    max-height: 100dvh;
+    overflow: hidden;
+  }
+  .product-sheet > .stock-sheet-body {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  .product-sheet .product-form-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    padding-block: 12px;
+    background: var(--background);
+  }
+  @media (max-width: 700px) {
+    .product-sheet {
+      top: auto;
+      max-height: 92vh;
+      max-height: 92dvh;
+      border-radius: 16px 16px 0 0;
+    }
+    .product-sheet .product-form-actions {
+      padding-bottom: max(12px, env(safe-area-inset-bottom));
+      box-shadow: 0 -8px 18px color-mix(in oklab, var(--background) 88%, transparent);
+    }
   }
   .stock-sheet .section-block {
     margin-top: 0;

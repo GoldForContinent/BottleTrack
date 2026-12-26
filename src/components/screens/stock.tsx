@@ -152,12 +152,17 @@ export function StockView({
         },
         saveDrinkFn,
       );
+      const resultMessage = offlineResultMessage(execution, "Product saved.");
+      if (execution.status === "conflict") {
+        setMessage(resultMessage, "error");
+        return;
+      }
       setProductSheetOpen(false);
       setEditing(null);
-      setMessage(offlineResultMessage(execution, "Product saved."));
+      setMessage(resultMessage);
       if (execution.status === "synced") await onRefresh();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not save product.");
+      setMessage(error instanceof Error ? error.message : "Could not save product.", "error");
     } finally {
       setBusy(false);
     }
@@ -423,6 +428,7 @@ export function StockView({
               size="sm"
               onClick={() => {
                 setEditing(null);
+                setMessage("");
                 setProductSheetOpen(true);
               }}
             >
@@ -494,6 +500,7 @@ export function StockView({
                         size="sm"
                         onClick={() => {
                           setEditing(drink);
+                          setMessage("");
                           setProductSheetOpen(true);
                         }}
                       >
@@ -654,10 +661,18 @@ export function StockView({
 
       {/* ——— Forms live in sheets: side on desktop, bottom on phones ——— */}
       <Sheet open={productSheetOpen} onOpenChange={setProductSheetOpen}>
-        <SheetContent side={sheetSide} className="stock-sheet">
+        <SheetContent side={sheetSide} className="stock-sheet product-sheet">
           <SheetHeader>
             <SheetTitle>{editing ? `Edit ${editing.name}` : "Add product"}</SheetTitle>
           </SheetHeader>
+          {productSheetOpen && message.text && (
+            <p
+              className={`inline-message${message.kind === "success" ? " success" : ""}`}
+              role={message.kind === "error" ? "alert" : "status"}
+            >
+              {message.text}
+            </p>
+          )}
           <div className="stock-sheet-body">
             <ProductForm
               key={editing?.id ?? "new"}
@@ -667,6 +682,7 @@ export function StockView({
                 setProductSheetOpen(false);
                 setEditing(null);
               }}
+              onError={(error) => setMessage(error, "error")}
               onSave={submitProduct}
             />
           </div>
@@ -932,11 +948,13 @@ export function ProductForm({
   drink,
   busy,
   onCancel,
+  onError = () => undefined,
   onSave,
 }: {
   drink: Drink | null;
   busy: boolean;
   onCancel: () => void;
+  onError?: (message: string) => void;
   onSave: (values: ProductValues) => Promise<void>;
 }) {
   const category: ProductValues["category"] =
@@ -985,8 +1003,39 @@ export function ProductForm({
   return (
     <form
       className="section-block form-fields"
+      noValidate
+      onInput={() => onError("")}
       onSubmit={(event) => {
         event.preventDefault();
+        const form = event.currentTarget;
+        const invalid = Array.from(form.querySelectorAll<HTMLInputElement>("input")).find(
+          (field) => !field.validity.valid,
+        );
+        if (invalid) {
+          const label =
+            invalid.getAttribute("aria-label") ??
+            invalid.closest(".form-field")?.querySelector("label")?.textContent?.trim() ??
+            "This field";
+          const reason = invalid.validity.valueMissing
+            ? "is required"
+            : invalid.validity.rangeUnderflow
+              ? `must be at least ${invalid.min}`
+              : invalid.validity.rangeOverflow
+                ? `must be no more than ${invalid.max}`
+                : "has an invalid value";
+          onError(`${label} ${reason}.`);
+          // Do not focus an off-screen invalid input: on a phone that opens the
+          // keyboard and hides the actual validation message. Scroll instead.
+          if (
+            document.activeElement instanceof HTMLElement &&
+            document.activeElement !== document.body
+          ) {
+            document.activeElement.blur();
+          }
+          invalid.scrollIntoView?.({ block: "center" });
+          return;
+        }
+        onError("");
         void onSave({
           name,
           category: type,
@@ -1014,6 +1063,7 @@ export function ProductForm({
           <Input
             value={name}
             onChange={(event) => setName(event.target.value)}
+            aria-label="Product name"
             required
             maxLength={60}
           />
@@ -1059,6 +1109,14 @@ export function ProductForm({
             step="1"
             value={size}
             onChange={(event) => setSize(event.target.value)}
+            aria-label={
+              type === "keg"
+                ? "Barrel size · ml"
+                : type === "goods"
+                  ? "Units per pack"
+                  : "Bottle size · ml"
+            }
+            required
           />
         </Field>
         <Field
@@ -1200,6 +1258,9 @@ export function ProductForm({
                 <Field label="Cup name">
                   <Input
                     value={cup.label}
+                    aria-label={`Cup ${index + 1} name`}
+                    required
+                    maxLength={24}
                     onChange={(event) =>
                       setCups(
                         cups.map((item, i) =>
@@ -1214,6 +1275,7 @@ export function ProductForm({
                     type="number"
                     min="1"
                     required
+                    aria-label={`Cup ${index + 1} pour · ml`}
                     value={cup.ml === 0 ? "" : cup.ml}
                     onChange={(event) =>
                       setCups(
@@ -1229,6 +1291,7 @@ export function ProductForm({
                     type="number"
                     min="1"
                     required
+                    aria-label={`Cup ${index + 1} price · KES`}
                     value={cup.price === 0 ? "" : cup.price}
                     onChange={(event) =>
                       setCups(
@@ -1253,7 +1316,7 @@ export function ProductForm({
           </div>
         )}
       </div>
-      <div className="button-row">
+      <div className="button-row product-form-actions">
         <Button type="submit" disabled={busy}>
           {busy ? "Saving…" : drink ? "Save changes" : "Add product"}
         </Button>

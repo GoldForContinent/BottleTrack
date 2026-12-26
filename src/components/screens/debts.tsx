@@ -14,6 +14,7 @@ import {
 import { adjustDebt, setDebtPhone } from "@/lib/kaunta.functions";
 import { formatKes } from "@/lib/kaunta.rules";
 import { type Dashboard, Field, EmptyNote } from "./shared";
+import { runOffline, offlineResultMessage } from "@/lib/kaunta.offline.execution";
 
 type DebtSheet = { kind: "customer"; name: string } | { kind: "new" } | null;
 
@@ -84,8 +85,10 @@ export function DebtsView({
     setBusy(true);
     setMessage("");
     try {
-      await adjustFn({
-        data: {
+      const execution = await runOffline(
+        data,
+        "debt",
+        {
           name,
           amount: Number(amount),
           action,
@@ -94,12 +97,15 @@ export function DebtsView({
           occurredAt: Date.now(),
           shiftId: currentShift?.id,
         },
-      });
+        adjustFn,
+      );
       setAmount("");
       setOperationId(crypto.randomUUID());
       setSheet(null);
-      setMessage(action === "add" ? "Debt added." : "Payment recorded.");
-      await onRefresh();
+      setMessage(
+        offlineResultMessage(execution, action === "add" ? "Debt added." : "Payment recorded."),
+      );
+      if (execution.status === "synced") await onRefresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not update the debt ledger.");
     } finally {
@@ -112,9 +118,22 @@ export function DebtsView({
     setPhoneBusy(true);
     setMessage("");
     try {
-      await setPhoneFn({ data: { name: activeCustomer.name, phone: phoneDraft.trim() } });
-      setMessage(phoneDraft.trim() ? "Phone saved." : "Phone cleared.");
-      await onRefresh();
+      const execution = await runOffline(
+        data,
+        "debt_phone",
+        {
+          name: activeCustomer.name,
+          phone: phoneDraft.trim(),
+          operationId: crypto.randomUUID(),
+          occurredAt: Date.now(),
+          ...(currentShift ? { shiftId: currentShift.id } : {}),
+        },
+        setPhoneFn,
+      );
+      setMessage(
+        offlineResultMessage(execution, phoneDraft.trim() ? "Phone saved." : "Phone cleared."),
+      );
+      if (execution.status === "synced") await onRefresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not save the phone number.");
     } finally {

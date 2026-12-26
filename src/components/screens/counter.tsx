@@ -18,7 +18,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { recordOwnerCashTake } from "@/lib/kaunta.functions";
-import { formatKes, portionOptions, portionPour, stockUnits } from "@/lib/kaunta.rules";
+import { formatKes, formatStockLabel, portionOptions, portionPour } from "@/lib/kaunta.rules";
 import { MoneySheet } from "./money";
 import {
   type Dashboard,
@@ -35,7 +35,7 @@ const catalogTabs = [
   { id: "all", label: "All" },
   { id: "bottles", label: "Bottles" },
   { id: "kegs", label: "Kegs" },
-  { id: "goods", label: "Goods" },
+  { id: "goods", label: "Pack items" },
 ] as const;
 
 type CatalogTab = (typeof catalogTabs)[number]["id"];
@@ -147,16 +147,52 @@ export function CounterView({
   const roundItems = round.reduce((sum, line) => sum + line.quantity, 0);
 
   function stockLabel(drink: Drink): string {
-    const units = stockUnits(drink).toLocaleString("en-KE", { maximumFractionDigits: 1 });
-    return drink.keg === 1 ? `${units} ml` : `${units} ${drink.unit || "units"}`;
+    return formatStockLabel(drink);
+  }
+
+  function roundPour(drink: Drink, lines: RoundLine[]): number {
+    return lines.reduce(
+      (sum, line) =>
+        line.drinkId === drink.id ? sum + portionPour(drink, line.size, line.quantity) : sum,
+      0,
+    );
+  }
+
+  function canSetLine(line: RoundLine, size: string, quantity: number): boolean {
+    const drink = data.drinks.find((item) => item.id === line.drinkId);
+    if (!drink) return true;
+    if (portionPour(drink, size, quantity) <= 0) return false;
+    const next = round.map((item) =>
+      item.operationId === line.operationId ? { ...item, size, quantity } : item,
+    );
+    return roundPour(drink, next) <= drink.stock_ml + 0.5;
+  }
+
+  function updateLineQuantity(line: RoundLine, quantity: number) {
+    if (quantity < 1) {
+      const next = round.filter((item) => item.operationId !== line.operationId);
+      setRound(next);
+      if (next.length === 0) setRoundId("");
+      return;
+    }
+    if (quantity > 100 || !canSetLine(line, line.size, quantity)) return;
+    setRound(
+      round.map((item) => (item.operationId === line.operationId ? { ...item, quantity } : item)),
+    );
   }
 
   function tileState(drink: Drink): "out" | "low" | null {
     // portionPour mirrors pour_units_of: it is expressed on the stock_ml
     // scale (ml for bottles/kegs, units for goods) — compare like for like.
     if (drink.stock_ml <= 0) return "out";
-    const standard = portionOptions(drink)[0];
+    const options = portionOptions(drink);
+    const standard = options[0];
     if (!standard) return null;
+    const anyPortionFits = options.some((option) => {
+      const pour = portionPour(drink, option.value, 1);
+      return pour > 0 && drink.stock_ml + 0.5 >= pour;
+    });
+    if (!anyPortionFits) return "out";
     const pour = portionPour(drink, standard.value, 1);
     // Low = one sale still fits, two don't.
     if (pour > 0 && drink.stock_ml + 0.5 < pour * 2) return "low";
@@ -202,7 +238,7 @@ export function CounterView({
     amount: number,
   ) {
     const pour = portionPour(drink, option.value, amount);
-    if (pour > 0 && drink.stock_ml + 0.5 < pour) return;
+    if (pour <= 0 || drink.stock_ml + 0.5 < roundPour(drink, round) + pour) return;
     addLine(drink, option, amount);
   }
 
@@ -220,7 +256,7 @@ export function CounterView({
   function changeLinePortion(line: RoundLine, value: string) {
     const drink = data.drinks.find((item) => item.id === line.drinkId);
     const option = drink ? portionOptions(drink).find((item) => item.value === value) : null;
-    if (!drink || !option) return;
+    if (!drink || !option || !canSetLine(line, option.value, line.quantity)) return;
     setRound((current) =>
       current.map((item) =>
         item.operationId === line.operationId
@@ -238,7 +274,13 @@ export function CounterView({
   function setLineQuantity(line: RoundLine, raw: string) {
     setQtyDraft((current) => ({ ...current, [line.operationId]: raw }));
     const parsed = Number(raw);
-    if (raw !== "" && Number.isFinite(parsed) && parsed >= 1 && parsed <= 100) {
+    if (
+      raw !== "" &&
+      Number.isFinite(parsed) &&
+      parsed >= 1 &&
+      parsed <= 100 &&
+      canSetLine(line, line.size, Math.floor(parsed))
+    ) {
       setRound((current) =>
         current.map((item) =>
           item.operationId === line.operationId ? { ...item, quantity: Math.floor(parsed) } : item,
@@ -260,7 +302,7 @@ export function CounterView({
     const final =
       Number.isFinite(parsed) && draft.trim() !== "" ? Math.floor(parsed) : line.quantity;
     const clamped = Math.min(100, Math.max(1, final));
-    if (clamped !== line.quantity) {
+    if (clamped !== line.quantity && canSetLine(line, line.size, clamped)) {
       setRound((current) =>
         current.map((item) =>
           item.operationId === line.operationId ? { ...item, quantity: clamped } : item,
@@ -382,18 +424,7 @@ export function CounterView({
                       variant="ghost"
                       size="icon"
                       aria-label={`Decrease ${line.label}`}
-                      onClick={() => {
-                        const next =
-                          line.quantity > 1
-                            ? round.map((item) =>
-                                item.operationId === line.operationId
-                                  ? { ...item, quantity: item.quantity - 1 }
-                                  : item,
-                              )
-                            : round.filter((item) => item.operationId !== line.operationId);
-                        setRound(next);
-                        if (next.length === 0) setRoundId("");
-                      }}
+                      onClick={() => updateLineQuantity(line, line.quantity - 1)}
                     >
                       <Minus size={14} />
                     </Button>
@@ -412,15 +443,7 @@ export function CounterView({
                       variant="ghost"
                       size="icon"
                       aria-label={`Increase ${line.label}`}
-                      onClick={() =>
-                        setRound(
-                          round.map((item) =>
-                            item.operationId === line.operationId
-                              ? { ...item, quantity: Math.min(100, item.quantity + 1) }
-                              : item,
-                          ),
-                        )
-                      }
+                      onClick={() => updateLineQuantity(line, line.quantity + 1)}
                     >
                       <Plus size={14} />
                     </Button>
@@ -650,7 +673,8 @@ export function CounterView({
             {pickerDrink &&
               portionOptions(pickerDrink).map((option) => {
                 const pour = portionPour(pickerDrink, option.value, 1);
-                const short = pour > 0 && pickerDrink.stock_ml + 0.5 < pour;
+                const short =
+                  pour <= 0 || pickerDrink.stock_ml + 0.5 < roundPour(pickerDrink, round) + pour;
                 return (
                   <button
                     key={option.value}

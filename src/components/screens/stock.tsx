@@ -43,8 +43,17 @@ import {
   saveDrink,
   saveStocktake,
 } from "@/lib/kaunta.functions";
-import { formatKes, stockUnits } from "@/lib/kaunta.rules";
-import { type Dashboard, type Drink, type CupOption, Field, EmptyNote } from "./shared";
+import {
+  formatKes,
+  formatStockLabel,
+  tryPackStockParts,
+  portionOptions,
+  productCategory,
+  productDescription,
+  stockUnits,
+} from "@/lib/kaunta.rules";
+import { type Dashboard, type Drink, Field, EmptyNote } from "./shared";
+import { ProductForm, type ProductValues } from "./product-form";
 import { runOffline, offlineResultMessage } from "@/lib/kaunta.offline.execution";
 
 export function StockView({
@@ -83,6 +92,8 @@ export function StockView({
   // number state used to snap back to a hardcoded 0 while typing.
   const [quantity, setQuantity] = useState("");
   const [wasteQuantity, setWasteQuantity] = useState("");
+  const [wastePacks, setWastePacks] = useState("0");
+  const [wastePieces, setWastePieces] = useState("0");
   // Receive panel: choose the actual funding source. Owner-funded stock does
   // not create a Cash or M-Pesa movement; drawer and M-Pesa payments do.
   const [fundingMethod, setFundingMethod] = useState<"drawer" | "mpesa" | "owner">("owner");
@@ -92,6 +103,7 @@ export function StockView({
     String(data.drinks.find((drink) => drink.keg === 1)?.barrels ?? 0),
   );
   const [counts, setCounts] = useState<Record<string, string>>({});
+  const [pieceCounts, setPieceCounts] = useState<Record<string, string>>({});
   const [note, setNote] = useState("");
   const [wasteNote, setWasteNote] = useState("");
   const [message, setMessageState] = useState<{ text: string; kind: "success" | "error" }>({
@@ -124,17 +136,28 @@ export function StockView({
     [barrelDrink?.barrels, barrelDrink?.id],
   );
 
+  useEffect(() => {
+    setWasteQuantity("");
+    setWastePacks("0");
+    setWastePieces("0");
+  }, [wasteTarget?.id]);
+
   const query = search.trim().toLowerCase();
   const visibleDrinks = query
     ? data.drinks.filter((drink) => drink.name.toLowerCase().includes(query))
     : data.drinks;
+  const needsPriceRepair = data.drinks.filter((drink) => portionOptions(drink).length === 0);
 
   function describeDrink(drink: Drink): string {
-    return drink.keg === 1
-      ? "Keg"
-      : drink.goods === 1
-        ? drink.unit || "Goods"
-        : `${drink.size} ml bottle`;
+    return productDescription(drink);
+  }
+
+  function priceLabel(drink: Drink): string {
+    if (productCategory(drink) !== "pack") return formatKes(drink.full_price);
+    const options = portionOptions(drink);
+    return options.length
+      ? options.map((option) => `${formatKes(option.price)} / ${option.label}`).join(" · ")
+      : "No sellable price";
   }
 
   async function submitProduct(input: ProductValues) {
@@ -171,6 +194,19 @@ export function StockView({
   async function submitRestock(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selected) return;
+    const restockQuantity = Number(quantity);
+    if (selected && productCategory(selected) === "pack" && !tryPackStockParts(selected)) {
+      setMessage(`Repair the pieces-inside value for ${selected.name} before restocking.`, "error");
+      return;
+    }
+    if (
+      selected &&
+      productCategory(selected) === "pack" &&
+      (!Number.isInteger(restockQuantity) || restockQuantity < 1)
+    ) {
+      setMessage("Receive whole packs only — enter a whole number of packs.", "error");
+      return;
+    }
     const fundedAmount = fundingMethod === "owner" ? 0 : Math.round(Number(paidCost) || 0);
     if (fundingMethod !== "owner" && fundedAmount <= 0) {
       setMessage(
@@ -186,7 +222,7 @@ export function StockView({
         "restock",
         {
           drinkId: selected.id,
-          quantity: Number(quantity),
+          quantity: restockQuantity,
           note: "",
           operationId: crypto.randomUUID(),
           paidFromDrawer: fundingMethod === "drawer",
@@ -220,6 +256,33 @@ export function StockView({
   async function submitWaste(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!wasteTarget) return;
+    const isPack = productCategory(wasteTarget) === "pack";
+    const packs = isPack ? Number(wastePacks) : 0;
+    const pieces = isPack ? Number(wastePieces) : 0;
+    if (isPack && !tryPackStockParts(wasteTarget)) {
+      setMessage(
+        `Repair the pieces-inside value for ${wasteTarget.name} before recording waste.`,
+        "error",
+      );
+      return;
+    }
+    if (
+      isPack &&
+      (!Number.isInteger(packs) ||
+        !Number.isInteger(pieces) ||
+        packs < 0 ||
+        pieces < 0 ||
+        pieces >= wasteTarget.size ||
+        packs + pieces <= 0)
+    ) {
+      setMessage("Enter whole packs and/or loose pieces greater than zero.", "error");
+      return;
+    }
+    const wasteQuantityValue = isPack ? packs + pieces / wasteTarget.size : Number(wasteQuantity);
+    if (!Number.isFinite(wasteQuantityValue) || wasteQuantityValue <= 0) {
+      setMessage("Enter a quantity greater than zero.", "error");
+      return;
+    }
     setBusy(true);
     try {
       const execution = await runOffline(
@@ -227,7 +290,9 @@ export function StockView({
         "waste",
         {
           drinkId: wasteTarget.id,
-          quantity: Number(wasteQuantity),
+          // The existing waste RPC stores non-keg quantities as pack-equivalents
+          // and multiplies by size. Loose pieces therefore remain exact.
+          quantity: wasteQuantityValue,
           note: wasteNote,
           operationId: crypto.randomUUID(),
           occurredAt: Date.now(),
@@ -236,6 +301,8 @@ export function StockView({
         wasteFn,
       );
       setWasteQuantity("");
+      setWastePacks("0");
+      setWastePieces("0");
       setWasteNote("");
       setWasteTarget(null);
       setMessage(offlineResultMessage(execution, "Stock loss recorded."));
@@ -249,11 +316,46 @@ export function StockView({
 
   async function submitTake(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const countedEntries: [string, number][] = [];
+    for (const drink of data.drinks) {
+      if (productCategory(drink) === "pack") {
+        const parts = tryPackStockParts(drink);
+        if (!parts) {
+          setMessage(
+            `Repair the pieces-inside value for ${drink.name} before counting it.`,
+            "error",
+          );
+          return;
+        }
+        const packs = Number(counts[drink.id] ?? parts.packs);
+        const pieces = Number(pieceCounts[drink.id] ?? parts.pieces);
+        if (
+          !Number.isInteger(packs) ||
+          !Number.isInteger(pieces) ||
+          packs < 0 ||
+          pieces < 0 ||
+          pieces >= drink.size
+        ) {
+          setMessage(
+            `Count ${drink.name} as whole packs plus fewer loose pieces than a pack.`,
+            "error",
+          );
+          return;
+        }
+        // SQL stocktakes use pack-equivalent counts and multiply by size when
+        // setting stock_ml, so this preserves the exact physical piece count.
+        countedEntries.push([drink.id, packs + pieces / drink.size]);
+      } else {
+        countedEntries.push([drink.id, Number(counts[drink.id] ?? stockUnits(drink))]);
+      }
+    }
+    if (countedEntries.some(([, value]) => !Number.isFinite(value) || value < 0)) {
+      setMessage("Enter valid, non-negative stock counts.", "error");
+      return;
+    }
+    const counted = Object.fromEntries(countedEntries);
     setBusy(true);
     try {
-      const counted = Object.fromEntries(
-        data.drinks.map((drink) => [drink.id, Number(counts[drink.id] ?? stockUnits(drink))]),
-      );
       const execution = await runOffline(
         data,
         "stocktake",
@@ -460,6 +562,38 @@ export function StockView({
         </p>
       )}
 
+      {stockTab === "products" && role === "owner" && needsPriceRepair.length > 0 && (
+        <section className="section-block repair-list" aria-labelledby="repair-price-heading">
+          <div className="section-head">
+            <div>
+              <h3 id="repair-price-heading">Needs a sellable price</h3>
+              <p>Repair the price without deleting stock or changing sales history.</p>
+            </div>
+          </div>
+          <div className="data-list">
+            {needsPriceRepair.map((drink) => (
+              <div className="data-row" key={drink.id}>
+                <div className="data-row-main">
+                  <strong>{drink.name}</strong>
+                  <span>{formatStockLabel(drink)} · no sellable price</span>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setEditing(drink);
+                    setMessage("");
+                    setProductSheetOpen(true);
+                  }}
+                >
+                  Repair price
+                </Button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {stockTab === "products" &&
         (data.drinks.length === 0 ? (
           <EmptyNote>No products yet. Add the first bottle, keg, or item.</EmptyNote>
@@ -479,19 +613,13 @@ export function StockView({
                   <strong>{drink.name}</strong>
                   <span>
                     {describeDrink(drink)}
-                    <span className="stock-price-inline">
-                      {" "}
-                      · {formatKes(drink.full_price)} {drink.goods ? "per unit" : "full"}
-                    </span>
+                    <span className="stock-price-inline"> · {priceLabel(drink)}</span>
                   </span>
                 </div>
-                <span className="stock-price">{formatKes(drink.full_price)}</span>
+                <span className="stock-price">{priceLabel(drink)}</span>
                 <div className="stock-side">
                   <div className="stock-qty">
-                    <strong>
-                      {stockUnits(drink).toLocaleString("en-KE", { maximumFractionDigits: 1 })}
-                    </strong>
-                    <span>{drink.keg ? "ml" : drink.unit || "units"}</span>
+                    <strong>{formatStockLabel(drink)}</strong>
                   </div>
                   {role === "owner" && (
                     <div className="stock-row-actions">
@@ -719,15 +847,26 @@ export function StockView({
                 </SelectContent>
               </Select>
             </Field>
-            <Field label={`Quantity · ${selected?.keg ? "ml" : selected?.unit || "units"}`}>
+            <Field
+              label={
+                selected && productCategory(selected) === "pack"
+                  ? "Quantity · full packs"
+                  : `Quantity · ${selected?.keg ? "ml" : selected?.unit || "units"}`
+              }
+            >
               <Input
                 type="number"
-                min="0.1"
-                step="0.1"
+                min={selected && productCategory(selected) === "pack" ? "1" : "0.1"}
+                step={selected && productCategory(selected) === "pack" ? "1" : "0.1"}
                 required
                 value={quantity}
                 onChange={(event) => setQuantity(event.target.value)}
               />
+              {selected && productCategory(selected) === "pack" && (
+                <span className="field-help">
+                  Restock in whole packs; loose pieces stay in stock.
+                </span>
+              )}
             </Field>
             <Field label="Paid with">
               <Select
@@ -796,16 +935,44 @@ export function StockView({
                 </SelectContent>
               </Select>
             </Field>
-            <Field label={`Quantity · ${wasteTarget?.keg ? "ml" : wasteTarget?.unit || "units"}`}>
-              <Input
-                type="number"
-                min="0.1"
-                step="0.1"
-                required
-                value={wasteQuantity}
-                onChange={(event) => setWasteQuantity(event.target.value)}
-              />
-            </Field>
+            {wasteTarget && productCategory(wasteTarget) === "pack" ? (
+              <div className="wide form-grid pack-stock-inputs">
+                <Field label="Full packs wasted">
+                  <Input
+                    type="number"
+                    min="0"
+                    step="1"
+                    required
+                    aria-label="Waste full packs"
+                    value={wastePacks}
+                    onChange={(event) => setWastePacks(event.target.value)}
+                  />
+                </Field>
+                <Field label="Loose pieces wasted">
+                  <Input
+                    type="number"
+                    min="0"
+                    max={String(Math.max(0, wasteTarget.size - 1))}
+                    step="1"
+                    required
+                    aria-label="Waste loose pieces"
+                    value={wastePieces}
+                    onChange={(event) => setWastePieces(event.target.value)}
+                  />
+                </Field>
+              </div>
+            ) : (
+              <Field label={`Quantity · ${wasteTarget?.keg ? "ml" : wasteTarget?.unit || "units"}`}>
+                <Input
+                  type="number"
+                  min="0.1"
+                  step="0.1"
+                  required
+                  value={wasteQuantity}
+                  onChange={(event) => setWasteQuantity(event.target.value)}
+                />
+              </Field>
+            )}
             <Field label="Reason (required)">
               <Input
                 required
@@ -830,24 +997,66 @@ export function StockView({
           </SheetHeader>
           <form className="form-fields stock-sheet-body" onSubmit={submitTake}>
             <div className="data-list">
-              {data.drinks.map((drink) => (
-                <div className="data-row" key={drink.id}>
-                  <div className="data-row-main">
-                    <strong>{drink.name}</strong>
-                    <span>{drink.keg ? "Count the total ml" : drink.unit || "Count units"}</span>
+              {data.drinks.map((drink) => {
+                const isPack = productCategory(drink) === "pack";
+                const parts = isPack ? tryPackStockParts(drink) : null;
+                return (
+                  <div className="data-row stock-take-row" key={drink.id}>
+                    <div className="data-row-main">
+                      <strong>{drink.name}</strong>
+                      <span>
+                        {isPack
+                          ? "Count full packs and loose pieces"
+                          : drink.keg
+                            ? "Count the total ml"
+                            : drink.unit || "Count units"}
+                      </span>
+                    </div>
+                    {isPack ? (
+                      <div className="stock-take-quantities">
+                        <Input
+                          aria-label={`Count ${drink.name} full packs`}
+                          className="max-w-28"
+                          type="number"
+                          min="0"
+                          step="1"
+                          required
+                          value={counts[drink.id] ?? String(parts?.packs ?? 0)}
+                          onChange={(event) =>
+                            setCounts({ ...counts, [drink.id]: event.target.value })
+                          }
+                        />
+                        <Input
+                          aria-label={`Count ${drink.name} loose pieces`}
+                          className="max-w-28"
+                          type="number"
+                          min="0"
+                          max={String(Math.max(0, drink.size - 1))}
+                          step="1"
+                          required
+                          value={pieceCounts[drink.id] ?? String(parts?.pieces ?? 0)}
+                          onChange={(event) =>
+                            setPieceCounts({ ...pieceCounts, [drink.id]: event.target.value })
+                          }
+                        />
+                      </div>
+                    ) : (
+                      <Input
+                        aria-label={`Count ${drink.name}`}
+                        className="max-w-32"
+                        type="number"
+                        min="0"
+                        step="0.1"
+                        required
+                        value={counts[drink.id] ?? String(stockUnits(drink))}
+                        onChange={(event) =>
+                          setCounts({ ...counts, [drink.id]: event.target.value })
+                        }
+                      />
+                    )}
                   </div>
-                  <Input
-                    aria-label={`Count ${drink.name}`}
-                    className="max-w-32"
-                    type="number"
-                    min="0"
-                    step="0.1"
-                    required
-                    value={counts[drink.id] ?? String(stockUnits(drink))}
-                    onChange={(event) => setCounts({ ...counts, [drink.id]: event.target.value })}
-                  />
-                </div>
-              ))}
+                );
+              })}
             </div>
             <Field label="Note (optional)">
               <Input
@@ -892,38 +1101,6 @@ export function StockView({
   );
 }
 
-export type ProductValues = {
-  name: string;
-  category: "bottle" | "goods" | "keg";
-  size: number;
-  fullPrice: number;
-  halfPrice: number;
-  quarterPrice: number;
-  shotMl: number;
-  shotPrice: number;
-  cost: number;
-  initialStock: number;
-  barrels: number;
-  unit: string;
-  subUnit: string;
-  cups: CupOption[];
-  divisible: boolean;
-  updateStock: boolean;
-};
-
-export function readCups(drink: Drink | null): CupOption[] {
-  if (!drink || !Array.isArray(drink.cups)) return [{ label: "Glass", ml: 300, price: 0 }];
-  const values = drink.cups.flatMap((entry) => {
-    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
-    const label = entry["label"];
-    const ml = entry["ml"];
-    const price = entry["price"];
-    if (typeof label !== "string" || typeof ml !== "number" || typeof price !== "number") return [];
-    return [{ label, ml, price }];
-  });
-  return values.length ? values : [{ label: "Glass", ml: 300, price: 0 }];
-}
-
 // Every save_stocktake row stores a variance verdict in `totals` — whether
 // the counted stock reconciles with the sales ledger since the last count.
 export function readVariance(totals: unknown): boolean | null {
@@ -941,389 +1118,5 @@ export function VarianceChip({ totals }: { totals: unknown }) {
     <span className="status-chip">✓ reconciled</span>
   ) : (
     <span className="status-chip warn">⚠ does not reconcile</span>
-  );
-}
-
-export function ProductForm({
-  drink,
-  busy,
-  onCancel,
-  onError = () => undefined,
-  onSave,
-}: {
-  drink: Drink | null;
-  busy: boolean;
-  onCancel: () => void;
-  onError?: (message: string) => void;
-  onSave: (values: ProductValues) => Promise<void>;
-}) {
-  const category: ProductValues["category"] =
-    drink?.keg === 1 ? "keg" : drink?.goods === 1 ? "goods" : "bottle";
-  const [name, setName] = useState(drink?.name ?? "");
-  const [type, setType] = useState<ProductValues["category"]>(category);
-  // New products default to divisible; existing ones read the integer flag
-  // from the row (the payload schema accepts a boolean either way).
-  const [divisible, setDivisible] = useState(drink ? drink.divisible === 1 : true);
-  // Numeric fields are strings so an empty box stays empty: new products
-  // start blank instead of with a hardcoded 0, and a value can be erased.
-  const [size, setSize] = useState(drink ? String(drink.size) : "750");
-  const [fullPrice, setFullPrice] = useState(drink ? String(drink.full_price) : "");
-  const [halfPrice, setHalfPrice] = useState(drink ? String(drink.half_price) : "");
-  const [quarterPrice, setQuarterPrice] = useState(drink ? String(drink.quarter_price) : "");
-  const [shotMl, setShotMl] = useState(drink ? String(drink.shot_ml) : "");
-  const [shotPrice, setShotPrice] = useState(drink ? String(drink.shot_price) : "");
-  const [cost, setCost] = useState(drink ? String(drink.cost ?? 0) : "");
-  const [initialStock, setInitialStock] = useState(
-    drink
-      ? String(
-          drink.keg === 1
-            ? Math.max(0, drink.stock_ml - drink.barrels * drink.barrel_ml)
-            : stockUnits(drink),
-        )
-      : "",
-  );
-  const [barrels, setBarrels] = useState(drink ? String(drink.barrels) : "");
-  const [unit, setUnit] = useState(drink?.unit ?? "bottles");
-  const [subUnit, setSubUnit] = useState(drink?.sub_unit ?? "");
-  const [cups, setCups] = useState<CupOption[]>(readCups(drink));
-
-  // Stock is only sent when it (or size/category, which change how stock is
-  // interpreted) was edited in this form — a price-only edit must not rewrite
-  // stock_ml with the value captured when the form opened.
-  const updateStock =
-    drink === null ||
-    type !== category ||
-    Number(size) !== drink.size ||
-    Number(barrels) !== (drink?.barrels ?? 0) ||
-    Number(initialStock) !==
-      (drink.keg === 1
-        ? Math.max(0, drink.stock_ml - drink.barrels * drink.barrel_ml)
-        : stockUnits(drink));
-
-  return (
-    <form
-      className="section-block form-fields"
-      noValidate
-      onInput={() => onError("")}
-      onSubmit={(event) => {
-        event.preventDefault();
-        const form = event.currentTarget;
-        const invalid = Array.from(form.querySelectorAll<HTMLInputElement>("input")).find(
-          (field) => !field.validity.valid,
-        );
-        if (invalid) {
-          const label =
-            invalid.getAttribute("aria-label") ??
-            invalid.closest(".form-field")?.querySelector("label")?.textContent?.trim() ??
-            "This field";
-          const reason = invalid.validity.valueMissing
-            ? "is required"
-            : invalid.validity.rangeUnderflow
-              ? `must be at least ${invalid.min}`
-              : invalid.validity.rangeOverflow
-                ? `must be no more than ${invalid.max}`
-                : "has an invalid value";
-          onError(`${label} ${reason}.`);
-          // Do not focus an off-screen invalid input: on a phone that opens the
-          // keyboard and hides the actual validation message. Scroll instead.
-          if (
-            document.activeElement instanceof HTMLElement &&
-            document.activeElement !== document.body
-          ) {
-            document.activeElement.blur();
-          }
-          invalid.scrollIntoView?.({ block: "center" });
-          return;
-        }
-        onError("");
-        void onSave({
-          name,
-          category: type,
-          size: Number(size),
-          fullPrice: Number(fullPrice),
-          halfPrice: Number(halfPrice),
-          quarterPrice: Number(quarterPrice),
-          shotMl: Number(shotMl),
-          shotPrice: Number(shotPrice),
-          initialStock: Number(initialStock),
-          barrels: Number(barrels),
-          unit,
-          subUnit,
-          // Cups only apply to kegs; other types must not submit the default
-          // zero-price cup row (the schema validates every cup's price).
-          cups: type === "keg" ? cups : [],
-          divisible: type === "bottle" ? divisible : false,
-          cost: Number(cost),
-          updateStock,
-        });
-      }}
-    >
-      <div className="form-grid">
-        <Field label="Product name">
-          <Input
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            aria-label="Product name"
-            required
-            maxLength={60}
-          />
-        </Field>
-        <Field label="Product type">
-          <Select
-            value={type}
-            onValueChange={(value) => setType(value as ProductValues["category"])}
-          >
-            <SelectTrigger>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="bottle">Bottle</SelectItem>
-              <SelectItem value="goods">Pack or goods</SelectItem>
-              <SelectItem value="keg">Keg with cups</SelectItem>
-            </SelectContent>
-          </Select>
-          <span className="field-help">Bottle: toggle to allow half/quarter portions</span>
-        </Field>
-        {type === "bottle" && (
-          <Field label="Divisible (sell half/quarter)">
-            <div className="row" style={{ gap: 10, alignItems: "center" }}>
-              <Switch checked={divisible} onCheckedChange={(checked) => setDivisible(checked)} />
-              <span className="field-help">
-                {divisible ? "On — half & quarter portions enabled" : "Off — full bottle only"}
-              </span>
-            </div>
-          </Field>
-        )}
-        <Field
-          label={
-            type === "goods"
-              ? "Units per pack"
-              : type === "keg"
-                ? "Barrel size · ml"
-                : "Bottle size · ml"
-          }
-        >
-          <Input
-            type="number"
-            min="1"
-            step="1"
-            value={size}
-            onChange={(event) => setSize(event.target.value)}
-            aria-label={
-              type === "keg"
-                ? "Barrel size · ml"
-                : type === "goods"
-                  ? "Units per pack"
-                  : "Bottle size · ml"
-            }
-            required
-          />
-        </Field>
-        <Field
-          label={
-            type === "goods"
-              ? "Stock units"
-              : type === "keg"
-                ? "Active barrel remaining · ml"
-                : "Bottles on hand"
-          }
-        >
-          <Input
-            type="number"
-            min="0"
-            step="0.1"
-            value={initialStock}
-            onChange={(event) => setInitialStock(event.target.value)}
-          />
-        </Field>
-        <Field label="Buying price · KES">
-          <Input
-            type="number"
-            min="0"
-            step="1"
-            value={cost}
-            onFocus={(event) => event.currentTarget.select()}
-            onChange={(event) => setCost(event.target.value)}
-          />
-          <span className="field-help">
-            What you pay per {type === "keg" ? "barrel" : type === "goods" ? "unit" : "bottle"} —
-            used for profit
-          </span>
-        </Field>
-        {type === "keg" && (
-          <Field label="Sealed barrels in reserve">
-            <Input
-              type="number"
-              min="0"
-              step="1"
-              value={barrels}
-              onChange={(event) => setBarrels(event.target.value)}
-            />
-          </Field>
-        )}
-        {type !== "keg" && (
-          <>
-            <Field label={type === "goods" ? "Unit label" : "Full price · KES"}>
-              <Input
-                type={type === "goods" ? "text" : "number"}
-                min={type === "goods" ? undefined : "0"}
-                value={type === "goods" ? unit : fullPrice}
-                onChange={(event) =>
-                  type === "goods" ? setUnit(event.target.value) : setFullPrice(event.target.value)
-                }
-              />
-            </Field>
-            {type === "goods" ? (
-              <>
-                <Field label="Sub-unit label (optional)">
-                  <Input value={subUnit} onChange={(event) => setSubUnit(event.target.value)} />
-                </Field>
-                {/* Goods reuse the shot fields as sub-unit size/price. */}
-                <Field label="Sub-unit size · ml (optional)">
-                  <Input
-                    type="number"
-                    min="0"
-                    value={shotMl}
-                    onChange={(event) => setShotMl(event.target.value)}
-                  />
-                </Field>
-                <Field label="Sub-unit price · KES">
-                  <Input
-                    type="number"
-                    min="0"
-                    value={shotPrice}
-                    onChange={(event) => setShotPrice(event.target.value)}
-                  />
-                </Field>
-              </>
-            ) : (
-              divisible && (
-                <>
-                  <Field label="Half · KES">
-                    <Input
-                      type="number"
-                      min="0"
-                      value={halfPrice}
-                      onChange={(event) => setHalfPrice(event.target.value)}
-                    />
-                  </Field>
-                  <Field label="Quarter · KES">
-                    <Input
-                      type="number"
-                      min="0"
-                      value={quarterPrice}
-                      onChange={(event) => setQuarterPrice(event.target.value)}
-                    />
-                  </Field>
-                  <Field label="Shot size · ml (optional)">
-                    <Input
-                      type="number"
-                      min="0"
-                      value={shotMl}
-                      onChange={(event) => setShotMl(event.target.value)}
-                    />
-                  </Field>
-                  <Field label="Shot price · KES">
-                    <Input
-                      type="number"
-                      min="0"
-                      value={shotPrice}
-                      onChange={(event) => setShotPrice(event.target.value)}
-                    />
-                  </Field>
-                </>
-              )
-            )}
-          </>
-        )}
-        {type === "keg" && (
-          <div className="wide form-fields">
-            <div className="section-head">
-              <div>
-                <h3>Cup sizes</h3>
-                <p>Each cup has its own pour and price.</p>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setCups([...cups, { label: "Cup", ml: 300, price: 0 }])}
-              >
-                <Plus size={14} />
-                Add cup
-              </Button>
-            </div>
-            {cups.map((cup, index) => (
-              <div className="form-grid" key={`${index}-${cup.label}`}>
-                <Field label="Cup name">
-                  <Input
-                    value={cup.label}
-                    aria-label={`Cup ${index + 1} name`}
-                    required
-                    maxLength={24}
-                    onChange={(event) =>
-                      setCups(
-                        cups.map((item, i) =>
-                          i === index ? { ...item, label: event.target.value } : item,
-                        ),
-                      )
-                    }
-                  />
-                </Field>
-                <Field label="Pour · ml">
-                  <Input
-                    type="number"
-                    min="1"
-                    required
-                    aria-label={`Cup ${index + 1} pour · ml`}
-                    value={cup.ml === 0 ? "" : cup.ml}
-                    onChange={(event) =>
-                      setCups(
-                        cups.map((item, i) =>
-                          i === index ? { ...item, ml: Number(event.target.value) } : item,
-                        ),
-                      )
-                    }
-                  />
-                </Field>
-                <Field label="Price · KES">
-                  <Input
-                    type="number"
-                    min="1"
-                    required
-                    aria-label={`Cup ${index + 1} price · KES`}
-                    value={cup.price === 0 ? "" : cup.price}
-                    onChange={(event) =>
-                      setCups(
-                        cups.map((item, i) =>
-                          i === index ? { ...item, price: Number(event.target.value) } : item,
-                        ),
-                      )
-                    }
-                  />
-                </Field>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Remove cup size"
-                  onClick={() => setCups(cups.filter((_, i) => i !== index))}
-                >
-                  <X size={14} />
-                </Button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-      <div className="button-row product-form-actions">
-        <Button type="submit" disabled={busy}>
-          {busy ? "Saving…" : drink ? "Save changes" : "Add product"}
-        </Button>
-        <Button type="button" variant="outline" onClick={onCancel}>
-          Cancel
-        </Button>
-      </div>
-    </form>
   );
 }

@@ -1,6 +1,6 @@
 import { type ReactNode } from "react";
 import { getDashboard } from "@/lib/kaunta.functions";
-import { formatKes } from "@/lib/kaunta.rules";
+import { formatKes, salePortionLabel } from "@/lib/kaunta.rules";
 import type { Tables } from "@/integrations/supabase/types";
 
 export type Dashboard = Awaited<ReturnType<typeof getDashboard>>;
@@ -108,7 +108,7 @@ export function SaleRow({ sale, drinks }: { sale: Sale; drinks: Drink[] }) {
         </strong>
         <span>
           {new Date(sale.t).toLocaleTimeString("en-KE", { hour: "2-digit", minute: "2-digit" })} ·{" "}
-          {sale.staff || "Staff"} · {sale.size} × {sale.qty}
+          {sale.staff || "Staff"} · {salePortionLabel(sale, drinks)} × {sale.qty}
         </span>
       </div>
       <div className="data-row-side">

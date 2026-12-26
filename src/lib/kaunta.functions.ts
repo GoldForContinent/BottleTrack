@@ -420,39 +420,99 @@ export const claimStaffAccount = createServerFn({ method: "POST" })
     return result;
   });
 
-const productSchema = z.object({
-  id: z.string().optional(),
-  name: z.string().trim().min(1).max(60),
-  category: z.enum(["bottle", "goods", "keg"]),
-  size: z.number().positive().max(100000),
-  fullPrice: z.number().int().min(0).max(1000000),
-  halfPrice: z.number().int().min(0).max(1000000),
-  quarterPrice: z.number().int().min(0).max(1000000),
-  shotMl: z.number().min(0).max(100000),
-  shotPrice: z.number().int().min(0).max(1000000),
-  // Buying price per container (bottle / barrel / unit) — the cost basis
-  // every sale's cost_per_unit snapshot is derived from.
-  cost: z.number().int().min(0).max(1000000),
-  initialStock: z.number().min(0).max(1000000),
-  barrels: z.number().int().min(0).max(100000),
-  unit: z.string().max(24),
-  subUnit: z.string().max(24),
-  cups: z
-    .array(
-      z.object({
-        label: z.string().trim().min(1).max(24),
-        ml: z.number().positive(),
-        price: z.number().int().positive(),
-      }),
-    )
-    .max(8),
-  divisible: z.boolean(),
-  // True only when the form's stock fields (or size/category, which change
-  // how stock is interpreted) were actually edited. Updates omit stock_ml,
-  // open, and barrels unless this is set, so a price-only edit can no longer
-  // overwrite stock with the value captured when the form opened.
-  updateStock: z.boolean().optional(),
-});
+const productSchema = z
+  .object({
+    id: z.string().optional(),
+    name: z.string().trim().min(1).max(60),
+    // `goods` remains accepted for queued/offline payloads from older clients.
+    category: z.enum(["bottle", "goods", "keg", "pack"]),
+    size: z.number().positive().max(100000),
+    fullPrice: z.number().int().min(0).max(1000000),
+    halfPrice: z.number().int().min(0).max(1000000),
+    quarterPrice: z.number().int().min(0).max(1000000),
+    shotMl: z.number().min(0).max(100000),
+    shotPrice: z.number().int().min(0).max(1000000),
+    // Buying price per bottle, barrel, or full pack. The sale snapshot divides
+    // this by pieces inside for pack items, yielding cost per piece.
+    cost: z.number().int().min(0).max(1000000),
+    initialStock: z.number().min(0).max(1000000),
+    initialPieces: z.number().int().min(0).max(1000000).default(0),
+    barrels: z.number().int().min(0).max(100000),
+    unit: z.string().max(24),
+    subUnit: z.string().max(24),
+    sellSingle: z.boolean().optional(),
+    sellPack: z.boolean().optional(),
+    cups: z
+      .array(
+        z.object({
+          label: z.string().trim().min(1).max(24),
+          ml: z.number().positive(),
+          price: z.number().int().positive(),
+        }),
+      )
+      .max(8),
+    divisible: z.boolean(),
+    // Price-only edits omit stock_ml/open/barrels. Pack size corrections are
+    // accompanied by normalized pack/loose-piece counts so stock is preserved.
+    updateStock: z.boolean().optional(),
+  })
+  .superRefine((data, context) => {
+    if (data.category !== "pack") return;
+    if (!Number.isInteger(data.size) || data.size < 1) {
+      context.addIssue({
+        code: "custom",
+        path: ["size"],
+        message: "Pieces inside must be a positive whole number",
+      });
+    }
+    if (!Number.isInteger(data.initialStock)) {
+      context.addIssue({
+        code: "custom",
+        path: ["initialStock"],
+        message: "Full packs on hand must be a whole number",
+      });
+    }
+    if (!data.unit.trim()) {
+      context.addIssue({ code: "custom", path: ["unit"], message: "Enter a packet or box name" });
+    }
+    const single = data.sellSingle ?? (data.shotMl > 0 && data.shotPrice > 0);
+    const whole = data.sellPack ?? data.fullPrice > 0;
+    if (data.sellSingle === false && data.sellPack === false) {
+      context.addIssue({
+        code: "custom",
+        path: ["sellSingle"],
+        message: "Choose Single pieces or Whole pack",
+      });
+    }
+    if (single && (!Number.isInteger(data.shotMl) || data.shotMl !== 1)) {
+      context.addIssue({
+        code: "custom",
+        path: ["shotMl"],
+        message: "A single piece sale must consume exactly one piece",
+      });
+    }
+    if (single && (!data.subUnit.trim() || data.shotPrice <= 0)) {
+      context.addIssue({
+        code: "custom",
+        path: ["shotPrice"],
+        message: "Enter a piece name and a positive piece price",
+      });
+    }
+    if (whole && data.fullPrice <= 0) {
+      context.addIssue({
+        code: "custom",
+        path: ["fullPrice"],
+        message: "Enter a positive whole-pack price",
+      });
+    }
+    if (data.initialPieces >= data.size) {
+      context.addIssue({
+        code: "custom",
+        path: ["initialPieces"],
+        message: "Loose pieces must be fewer than the pieces inside a pack",
+      });
+    }
+  });
 
 export const saveDrink = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -474,20 +534,28 @@ export const saveDrink = createServerFn({ method: "POST" })
     // New products always set stock; updates only when the form says the
     // stock fields changed (see updateStock in productSchema).
     const applyStock = !data.id || data.updateStock === true;
+    const isPack = data.category === "pack";
+    const isGoods = isPack || data.category === "goods";
+    const sellSingle = isPack
+      ? (data.sellSingle ?? (data.shotMl > 0 && data.shotPrice > 0))
+      : false;
+    const sellPack = isPack ? (data.sellPack ?? data.fullPrice > 0) : false;
     const row = {
       name: data.name,
       cost: data.cost,
       size: data.size,
-      full_price: data.fullPrice,
+      full_price: isPack && !sellPack ? 0 : data.fullPrice,
       half_price: data.halfPrice,
       quarter_price: data.quarterPrice,
-      shot_ml: data.shotMl,
-      shot_price: data.shotPrice,
+      shot_ml: isPack ? (sellSingle ? 1 : 0) : data.shotMl,
+      shot_price: isPack && !sellSingle ? 0 : data.shotPrice,
       unit: data.unit,
       sub_unit: data.subUnit,
       cups: data.category === "keg" ? data.cups : [],
       keg: data.category === "keg" ? 1 : 0,
-      goods: data.category === "goods" ? 1 : 0,
+      goods: isGoods ? 1 : 0,
+      // Legacy goods stay distinguishable from the new explicit pack type.
+      product_type: isPack ? "pack" : data.category === "goods" ? null : data.category,
       divisible: data.divisible ? 1 : 0,
       barrel_ml: data.category === "keg" ? data.size : 50000,
       ...(applyStock
@@ -495,11 +563,15 @@ export const saveDrink = createServerFn({ method: "POST" })
             stock_ml:
               data.category === "keg"
                 ? data.initialStock + data.barrels * data.size
-                : data.initialStock * data.size,
+                : isPack
+                  ? data.initialStock * data.size + data.initialPieces
+                  : data.initialStock * data.size,
             open:
               data.category === "keg"
                 ? data.initialStock + data.barrels * data.size
-                : data.initialStock,
+                : isPack
+                  ? data.initialStock + data.initialPieces / data.size
+                  : data.initialStock,
             barrels: data.category === "keg" ? data.barrels : 0,
           }
         : {}),

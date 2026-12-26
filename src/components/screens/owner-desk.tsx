@@ -43,9 +43,12 @@ import {
 } from "@/lib/kaunta.functions";
 import {
   formatKes,
+  formatStockLabel,
   formatTrialRemaining,
   getSubscriptionAccess,
   normalizeKenyanPhone,
+  productDescription,
+  salePortionLabel,
   stockUnits,
   type SubscriptionPackage,
 } from "@/lib/kaunta.rules";
@@ -293,7 +296,7 @@ export function OwnerDesk({
         [
           new Date(sale.t).toISOString(),
           data.drinks.find((drink) => drink.id === sale.drink)?.name ?? sale.drink,
-          sale.size,
+          salePortionLabel(sale, data.drinks),
           sale.qty,
           sale.price,
           sale.pay,
@@ -578,21 +581,10 @@ export function OwnerDesk({
                     <div className="data-row" key={drink.id}>
                       <div className="data-row-main">
                         <strong>{drink.name}</strong>
-                        <span>
-                          {drink.keg
-                            ? "Keg"
-                            : drink.goods
-                              ? drink.unit || "Goods"
-                              : `${drink.size} ml bottle`}
-                        </span>
+                        <span>{productDescription(drink)}</span>
                       </div>
                       <div className="data-row-side">
-                        <strong>
-                          {stockUnits(drink).toLocaleString("en-KE", { maximumFractionDigits: 1 })}
-                        </strong>
-                        <span className="metric-note">
-                          {drink.keg ? "ml" : drink.unit || "units"}
-                        </span>
+                        <strong>{formatStockLabel(drink)}</strong>
                       </div>
                       {stockUnits(drink) <= 2 && <span className="status-chip warn">Low</span>}
                     </div>

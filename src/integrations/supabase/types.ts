@@ -243,6 +243,7 @@ export type Database = {
           keg: number
           name: string
           open: number
+          product_type: string | null
           quarter_price: number
           shot_ml: number
           shot_price: number
@@ -266,6 +267,7 @@ export type Database = {
           keg?: number
           name: string
           open?: number
+          product_type?: string | null
           quarter_price?: number
           shot_ml?: number
           shot_price?: number
@@ -289,6 +291,7 @@ export type Database = {
           keg?: number
           name?: string
           open?: number
+          product_type?: string | null
           quarter_price?: number
           shot_ml?: number
           shot_price?: number

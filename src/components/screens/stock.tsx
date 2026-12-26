@@ -963,15 +963,13 @@ export function ProductForm({
               <SelectItem value="keg">Keg with cups</SelectItem>
             </SelectContent>
           </Select>
-          <span className="text-small text-muted">
-            Bottle: toggle to allow half/quarter portions
-          </span>
+          <span className="field-help">Bottle: toggle to allow half/quarter portions</span>
         </Field>
         {type === "bottle" && (
           <Field label="Divisible (sell half/quarter)">
             <div className="row" style={{ gap: 10, alignItems: "center" }}>
               <Switch checked={divisible} onCheckedChange={(checked) => setDivisible(checked)} />
-              <span className="text-small text-muted">
+              <span className="field-help">
                 {divisible ? "On — half & quarter portions enabled" : "Off — full bottle only"}
               </span>
             </div>
@@ -1020,7 +1018,7 @@ export function ProductForm({
             onFocus={(event) => event.currentTarget.select()}
             onChange={(event) => setCost(event.target.value)}
           />
-          <span className="text-small text-muted">
+          <span className="field-help">
             What you pay per {type === "keg" ? "barrel" : type === "goods" ? "unit" : "bottle"} —
             used for profit
           </span>

@@ -10,7 +10,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { getSalesReport, returnSale } from "@/lib/kaunta.functions";
-import { formatKes } from "@/lib/kaunta.rules";
+import { formatKes, salePortionLabel } from "@/lib/kaunta.rules";
 import { type Dashboard, type Drink, type Sale, EmptyNote } from "./shared";
 import { runOffline, offlineResultMessage } from "@/lib/kaunta.offline.execution";
 
@@ -56,9 +56,13 @@ export function describeChange(change: ChangeRow, drinks: Drink[]) {
               ? "owner take"
               : "cash";
       const who = str("who");
+      const portion = salePortionLabel(
+        { drink: str("drink"), size: str("size") || "full" },
+        drinks,
+      );
       return {
         label: `Sale · ${drinkName()}`,
-        detail: `${str("size") || "full"} × ${num("qty")} · KES ${num("price")} · ${payLabel}${who ? ` · ${who}` : ""}`,
+        detail: `${portion} × ${num("qty")} · KES ${num("price")} · ${payLabel}${who ? ` · ${who}` : ""}`,
       };
     }
     case "return_sale":
@@ -240,7 +244,7 @@ export function HistoryView({
       [
         new Date(sale.t).toISOString(),
         data.drinks.find((drink) => drink.id === sale.drink)?.name ?? sale.drink,
-        sale.size,
+        salePortionLabel(sale, data.drinks),
         sale.qty,
         sale.price,
         sale.pay,
@@ -409,7 +413,8 @@ export function HistoryView({
                           )}
                         </strong>
                         <span>
-                          {sale.size} × {sale.qty} · {sale.staff || "Staff"}
+                          {salePortionLabel(sale, data.drinks)} × {sale.qty} ·{" "}
+                          {sale.staff || "Staff"}
                         </span>
                         <span className="sale-pay-inline">
                           <span className="status-chip">{payLabel(sale.pay)}</span>

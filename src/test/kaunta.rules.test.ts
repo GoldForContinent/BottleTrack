@@ -6,13 +6,17 @@ import {
   PREPAID_PACKAGES,
   SHIFT_GRACE_DURATION_MS,
   TRIAL_DURATION_MS,
+  formatStockLabel,
   formatTrialRemaining,
   getSubscriptionAccess,
   getSubscriptionStatus,
   normalizeKenyanPhone,
   normalizeMpesaPhone,
+  packEquivalent,
+  packStockParts,
   portionOptions,
   portionPour,
+  salePortionLabel,
   stockUnits,
 } from "@/lib/kaunta.rules";
 import type { Tables } from "@/integrations/supabase/types";
@@ -33,6 +37,7 @@ function drink(overrides: Partial<DrinkRow> = {}): DrinkRow {
     shot_price: 200,
     stock_ml: 7500,
     open: 10,
+    product_type: null,
     sold_ml: 0,
     unit: "bottles",
     sub_unit: "SGL",
@@ -161,6 +166,69 @@ describe("Portion options", () => {
     const options = portionOptions(drink({ goods: 1, shot_ml: 0, shot_price: 0 }));
     expect(options.map((option) => option.value)).toEqual(["unit"]);
     expect(options[0]?.label).toBe("bottles");
+  });
+
+  it("converts pack stock and portions without losing loose pieces", () => {
+    const pack = drink({
+      goods: 1,
+      product_type: "pack",
+      size: 20,
+      stock_ml: 72,
+      open: 3.6,
+      unit: "pack",
+      sub_unit: "piece",
+      cost: 220,
+      full_price: 300,
+      shot_ml: 1,
+      shot_price: 15,
+    });
+    expect(packStockParts(pack)).toEqual({ packs: 3, pieces: 12, totalPieces: 72 });
+    expect(formatStockLabel(pack)).toBe("3 packs + 12 pieces");
+    expect(packEquivalent(3, 12, 20)).toBe(3.6);
+    expect(portionOptions(pack).map((option) => option.value)).toEqual(["unit", "sub"]);
+    expect(portionPour(pack, "sub", 20)).toBe(20);
+    expect(portionPour(pack, "unit", 1)).toBe(20);
+  });
+
+  it("rejects invalid pack sizes instead of inventing a conversion", () => {
+    expect(() => packEquivalent(1, 0, 0)).toThrow("positive whole number");
+    const invalid = drink({ goods: 1, product_type: "pack", size: 0 });
+    expect(formatStockLabel(invalid)).toBe("Pack size needs repair");
+    expect(portionOptions(invalid)).toEqual([]);
+    expect(portionPour(invalid, "unit", 1)).toBe(0);
+  });
+
+  it("keeps whole-pack-only items unsellable by the piece portion", () => {
+    const pack = drink({
+      goods: 1,
+      product_type: "pack",
+      size: 20,
+      stock_ml: 40,
+      unit: "box",
+      sub_unit: "piece",
+      full_price: 220,
+      shot_ml: 0,
+      shot_price: 0,
+    });
+    expect(portionOptions(pack).map((option) => option.value)).toEqual(["unit"]);
+    expect(portionPour(pack, "sub", 1)).toBe(0);
+    expect(formatStockLabel(pack)).toBe("2 boxes + 0 pieces");
+  });
+
+  it("uses readable pack labels in sales without changing bottle labels", () => {
+    const pack = drink({
+      goods: 1,
+      product_type: "pack",
+      size: 20,
+      unit: "pack",
+      sub_unit: "piece",
+      full_price: 300,
+      shot_ml: 1,
+      shot_price: 15,
+    });
+    expect(salePortionLabel({ drink: pack.id, size: "unit" }, [pack])).toBe("Whole pack");
+    expect(salePortionLabel({ drink: pack.id, size: "sub" }, [pack])).toBe("piece");
+    expect(salePortionLabel({ drink: "d1", size: "full" }, [drink()])).toBe("full");
   });
 
   it("uses cup entries for kegs and skips malformed cups", () => {

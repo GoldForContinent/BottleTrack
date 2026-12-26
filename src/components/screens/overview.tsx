@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { formatKes, stockUnits } from "@/lib/kaunta.rules";
+import { formatKes, formatStockLabel, productDescription, stockUnits } from "@/lib/kaunta.rules";
 import { type Dashboard, type Sale, type Tab, SaleRow, EmptyNote } from "./shared";
 
 export function OverviewView({
@@ -45,12 +45,10 @@ export function OverviewView({
             <div className="data-row" key={drink.id}>
               <div className="data-row-main">
                 <strong>{drink.name}</strong>
-                <span>{drink.keg ? "Keg" : drink.goods ? drink.unit || "Goods" : "Bottle"}</span>
+                <span>{productDescription(drink)}</span>
               </div>
               <div className="data-row-side">
-                <span className="status-chip warn">
-                  {stockUnits(drink).toFixed(drink.goods ? 1 : 0)} left
-                </span>
+                <span className="status-chip warn">{formatStockLabel(drink)} left</span>
               </div>
             </div>
           ))

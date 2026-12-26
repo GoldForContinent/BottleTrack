@@ -1369,6 +1369,104 @@
   .stock-search > input {
     min-width: 180px;
   }
+  .product-type-field {
+    margin-bottom: 16px;
+  }
+  .category-change-warning {
+    display: grid;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .category-change-confirm {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .product-type-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 6px;
+  }
+  .product-type-choice {
+    display: flex;
+    min-height: 72px;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 4px;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--card);
+    color: var(--foreground);
+    text-align: left;
+    cursor: pointer;
+  }
+  .product-type-choice strong {
+    font-size: 15px;
+  }
+  .product-type-choice span {
+    color: var(--muted-foreground);
+    font-size: 11px;
+  }
+  .product-type-choice.selected {
+    border-color: var(--primary);
+    background: color-mix(in oklab, var(--primary) 10%, var(--card));
+    box-shadow: inset 0 0 0 1px var(--primary);
+  }
+  .product-type-choice:disabled {
+    cursor: not-allowed;
+    opacity: 0.48;
+  }
+  .pack-selling-options {
+    display: grid;
+    gap: 12px;
+    padding: 14px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+  }
+  .pack-toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .pack-toggle-row strong {
+    display: block;
+    font-size: 14px;
+  }
+  .pack-toggle-fields {
+    padding: 10px;
+    border-radius: 9px;
+    background: color-mix(in oklab, var(--muted) 45%, transparent);
+  }
+  .pack-profit-summary {
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: color-mix(in oklab, var(--primary) 7%, var(--card));
+  }
+  .pack-profit-summary h3 {
+    margin: 0 0 8px;
+    font-size: 14px;
+  }
+  .pack-profit-summary p {
+    margin: 5px 0;
+    font-size: 12px;
+  }
+  .pack-stock-inputs,
+  .stock-take-quantities {
+    display: flex;
+    gap: 8px;
+    align-items: end;
+  }
+  .stock-take-quantities {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .repair-list {
+    border-color: color-mix(in oklab, var(--warning, #b45309) 45%, var(--border));
+  }
   .stock-table {
     display: grid;
   }
@@ -1439,6 +1537,37 @@
   .stock-sheet .stock-sheet-body {
     min-height: 0;
     overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .product-sheet {
+    display: flex;
+    flex-direction: column;
+    max-height: 100vh;
+    max-height: 100dvh;
+    overflow: hidden;
+  }
+  .product-sheet > .stock-sheet-body {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  .product-sheet .product-form-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    padding-block: 12px;
+    background: var(--background);
+  }
+  @media (max-width: 700px) {
+    .product-sheet {
+      top: auto;
+      max-height: 92vh;
+      max-height: 92dvh;
+      border-radius: 16px 16px 0 0;
+    }
+    .product-sheet .product-form-actions {
+      padding-bottom: max(12px, env(safe-area-inset-bottom));
+      box-shadow: 0 -8px 18px color-mix(in oklab, var(--background) 88%, transparent);
+    }
   }
   .stock-sheet .section-block {
     margin-top: 0;

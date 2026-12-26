@@ -110,7 +110,113 @@ export function normalizeKenyanPhone(value: string): string {
 
 export function stockUnits(drink: { stock_ml: number; size: number; keg: number }): number {
   if (drink.keg === 1) return Math.max(0, drink.stock_ml);
-  return Math.max(0, drink.stock_ml / Math.max(1, drink.size));
+  const size = Number(drink.size);
+  // Never turn an invalid pack/bottle size into a different unit by dividing
+  // by an invented fallback. Invalid stock is shown as unavailable instead.
+  if (!Number.isFinite(size) || size <= 0) return 0;
+  return Math.max(0, drink.stock_ml / size);
+}
+
+export type ProductCategory = "bottle" | "keg" | "pack" | "food";
+
+type ProductKind = {
+  keg: number;
+  goods: number;
+  product_type?: string | null;
+};
+
+/** The UI category is explicit; the flags remain for old rows and RPC clients. */
+export function productCategory(drink: ProductKind): ProductCategory {
+  if (drink.keg === 1 || drink.product_type === "keg") return "keg";
+  if (drink.goods === 1 || drink.product_type === "pack" || drink.product_type === "food") {
+    return drink.product_type === "food" ? "food" : "pack";
+  }
+  return "bottle";
+}
+
+export function packSize(drink: { size: number }): number {
+  const size = Number(drink.size);
+  if (!Number.isFinite(size) || size <= 0 || !Number.isInteger(size)) {
+    throw new RangeError("Pieces inside must be a positive whole number");
+  }
+  return size;
+}
+
+export function packEquivalent(packs: number, loosePieces: number, size: number): number {
+  if (!Number.isFinite(packs) || !Number.isFinite(loosePieces) || packs < 0 || loosePieces < 0) {
+    throw new RangeError("Pack and loose-piece counts cannot be negative");
+  }
+  return packs + loosePieces / packSize({ size });
+}
+
+export function packStockParts(drink: { stock_ml: number; size: number }): {
+  packs: number;
+  pieces: number;
+  totalPieces: number;
+} {
+  const totalPieces = Math.max(0, drink.stock_ml || 0);
+  const size = packSize(drink);
+  const packs = Math.floor((totalPieces + 0.000001) / size);
+  const pieces = Math.max(0, Math.round(totalPieces - packs * size));
+  return { packs, pieces, totalPieces };
+}
+
+export function tryPackStockParts(drink: {
+  stock_ml: number;
+  size: number;
+}): ReturnType<typeof packStockParts> | null {
+  try {
+    return packStockParts(drink);
+  } catch {
+    return null;
+  }
+}
+
+function pluralize(label: string, count: number): string {
+  if (count === 1 || !label) return label;
+  if (/(s|es)$/i.test(label)) return label;
+  if (/(box|ch|sh|x|z)$/i.test(label)) return `${label}es`;
+  if (/y$/i.test(label)) return `${label.slice(0, -1)}ies`;
+  return `${label}s`;
+}
+
+function quantityLabel(value: number): string {
+  return value.toLocaleString("en-KE", { maximumFractionDigits: 3 });
+}
+
+/** One label everywhere stock is shown: packs + loose pieces for pack items. */
+export function formatStockLabel(drink: Tables<"drinks">): string {
+  const category = productCategory(drink);
+  if (category === "keg") return `${quantityLabel(stockUnits(drink))} ml`;
+  if (category === "pack") {
+    try {
+      const { packs, pieces } = packStockParts(drink);
+      const packLabel = drink.unit || "pack";
+      const pieceLabel = drink.sub_unit || "piece";
+      return `${packs} ${pluralize(packLabel, packs)} + ${pieces} ${pluralize(pieceLabel, pieces)}`;
+    } catch {
+      return "Pack size needs repair";
+    }
+  }
+  if (category === "food") {
+    const units = stockUnits(drink);
+    return `${quantityLabel(units)} ${pluralize(drink.unit || "piece", units)}`;
+  }
+  return `${quantityLabel(stockUnits(drink))} ${drink.unit || "units"}`;
+}
+
+export function productDescription(drink: Tables<"drinks">): string {
+  const category = productCategory(drink);
+  if (category === "keg") return "Keg";
+  if (category === "pack") {
+    try {
+      return `${drink.unit || "Pack"} · ${packSize(drink)} pieces per pack`;
+    } catch {
+      return `${drink.unit || "Pack"} · check pieces inside`;
+    }
+  }
+  if (category === "food") return "Food";
+  return `${drink.size} ml bottle`;
 }
 
 type DrinkRow = Tables<"drinks">;
@@ -127,11 +233,44 @@ export function portionOptions(drink: DrinkRow): { value: string; label: string;
       return [{ value: `cup${index}`, label, price }];
     });
   }
-  if (drink.goods === 1) {
+  if (drink.goods === 1 && !drink.product_type) {
+    // Compatibility for rows written before product_type was introduced.
     const options = [{ value: "unit", label: drink.unit || "Unit", price: drink.full_price }];
     if (drink.shot_ml > 0 && drink.shot_price > 0)
       options.push({ value: "sub", label: drink.sub_unit || "Single", price: drink.shot_price });
     return options.filter((option) => option.price > 0);
+  }
+  if (productCategory(drink) === "pack") {
+    // A pack cannot be sold through a fallback conversion. Invalid legacy
+    // rows stay visible in Stock for repair instead of offering a bad portion.
+    try {
+      packSize(drink);
+    } catch {
+      return [];
+    }
+    const validPieceState =
+      (drink.shot_ml === 0 && drink.shot_price === 0) ||
+      (drink.shot_ml === 1 && drink.shot_price > 0 && Boolean(drink.sub_unit?.trim()));
+    if (!validPieceState || drink.full_price < 0) return [];
+    const options = [
+      {
+        value: "unit",
+        label: `Whole ${drink.unit || "pack"}`,
+        price: drink.full_price,
+      },
+    ];
+    if (drink.shot_ml === 1 && drink.shot_price > 0)
+      options.push({
+        value: "sub",
+        label: drink.sub_unit || "Single piece",
+        price: drink.shot_price,
+      });
+    return options.filter((option) => option.price > 0);
+  }
+  if (productCategory(drink) === "food") {
+    return [{ value: "unit", label: drink.unit || "Piece", price: drink.full_price }].filter(
+      (option) => option.price > 0,
+    );
   }
   const options = [{ value: "full", label: "Full", price: drink.full_price }];
   if (drink.divisible === 1 && drink.half_price > 0)
@@ -141,6 +280,27 @@ export function portionOptions(drink: DrinkRow): { value: string; label: string;
   if (drink.shot_ml > 0 && drink.shot_price > 0)
     options.push({ value: "shot", label: "Shot", price: drink.shot_price });
   return options.filter((option) => option.price > 0);
+}
+
+/** Human-readable portion names for historical sales and exports. Bottle and
+ * keg values intentionally retain their existing wire-format labels. */
+export function portionLabel(drink: DrinkRow | undefined, value: string): string {
+  if (!drink || productCategory(drink) !== "pack") return value;
+  const option = portionOptions(drink).find((item) => item.value === value);
+  if (option) return option.label;
+  if (value === "unit") return `Whole ${drink.unit || "pack"}`;
+  if (value === "sub") return drink.sub_unit || "Single piece";
+  return value;
+}
+
+export function salePortionLabel(
+  sale: { drink: string; size: string },
+  drinks: DrinkRow[],
+): string {
+  return portionLabel(
+    drinks.find((drink) => drink.id === sale.drink),
+    sale.size,
+  );
 }
 
 /**
@@ -159,6 +319,20 @@ export function portionPour(drink: DrinkRow, size: string, qty: number): number 
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) return 0;
     const ml = entry["ml"];
     return typeof ml === "number" ? round3(ml * q) : 0;
+  }
+  if (drink.product_type === "pack") {
+    try {
+      packSize(drink);
+    } catch {
+      return 0;
+    }
+    const validPieceState =
+      (drink.shot_ml === 0 && drink.shot_price === 0) ||
+      (drink.shot_ml === 1 && drink.shot_price > 0 && Boolean(drink.sub_unit?.trim()));
+    if (!validPieceState || drink.full_price < 0) return 0;
+    if (size === "unit") return round3(drink.size * q);
+    if (size === "sub" && drink.shot_ml === 1) return round3(q);
+    return 0;
   }
   if (drink.goods === 1) {
     if (size === "unit") return round3(drink.size * q);

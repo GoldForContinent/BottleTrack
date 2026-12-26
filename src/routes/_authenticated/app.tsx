@@ -60,7 +60,7 @@ import {
   setShift,
   shiftExpected,
 } from "@/lib/kaunta.functions";
-import { formatKes, getSubscriptionAccess } from "@/lib/kaunta.rules";
+import { formatKes, formatTrialRemaining, getSubscriptionAccess } from "@/lib/kaunta.rules";
 import {
   appendOperation,
   discardOperation,
@@ -380,7 +380,7 @@ function AppPage() {
     try {
       await createBarFn({ data: { name } });
       await refresh();
-      setNotice("Your bar is ready. Choose a prepaid package in the owner desk.");
+      setNotice("Your bar is ready with a free 7-day trial. Payments open when the trial ends.");
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Could not set up your bar.");
     } finally {
@@ -1000,6 +1000,18 @@ function AppPage() {
               <span>{data.announcement.body}</span>
             </div>
           )}
+          {subscriptionStatus === "trial" && (
+            <div className="banner-line mt-3" role="status">
+              <CreditCard size={16} />
+              <span>
+                Free trial active
+                {subscriptionAccess
+                  ? ` — ${formatTrialRemaining(subscriptionAccess.end, Date.now())} remaining`
+                  : ""}
+                . Payments open when the trial ends.
+              </span>
+            </div>
+          )}
           {subscriptionStatus === "suspended" && (
             <div className="banner-line banner-danger mt-3">
               <CreditCard size={16} />
@@ -1479,7 +1491,9 @@ function SetupAccount({
                   maxLength={60}
                 />
               </Field>
-              <p className="field-help">Choose a prepaid package after creating your bar.</p>
+              <p className="field-help">
+                Your new bar includes a free 7-day trial. Choose a prepaid package after the trial.
+              </p>
               {notice && (
                 <p className="inline-message" role="status">
                   {notice}

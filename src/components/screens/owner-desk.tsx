@@ -43,6 +43,7 @@ import {
 } from "@/lib/kaunta.functions";
 import {
   formatKes,
+  formatTrialRemaining,
   getSubscriptionAccess,
   normalizeKenyanPhone,
   stockUnits,
@@ -134,6 +135,9 @@ export function OwnerDesk({
   // Missing access is not permission to use the desk. Payment renewal and
   // settings remain available, but operational sections fail closed.
   const ownerDeskLocked = subscriptionAccess?.owner_locked !== false;
+  const trialEnd = subscriptionAccess?.status === "trial" ? subscriptionAccess.end : null;
+  const paymentControlsDisabled = trialEnd !== null;
+  const trialRemaining = trialEnd === null ? "" : formatTrialRemaining(trialEnd, Date.now());
 
   useEffect(() => {
     if (ownerDeskLocked && activeSection !== "money" && activeSection !== "settings") {
@@ -196,6 +200,10 @@ export function OwnerDesk({
 
   async function submitManualPayment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (paymentControlsDisabled) {
+      setMessage("Your free trial is still active. Payments open when it ends.");
+      return;
+    }
     if (!activePackageId) {
       setMessage("Choose a prepaid package first.");
       return;
@@ -222,6 +230,10 @@ export function OwnerDesk({
 
   async function sendStkPayment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (paymentControlsDisabled) {
+      setMessage("Your free trial is still active. Payments open when it ends.");
+      return;
+    }
     if (!activePackageId) {
       setMessage("Choose a prepaid package first.");
       return;
@@ -969,7 +981,11 @@ export function OwnerDesk({
                 <div className="section-head">
                   <div>
                     <h2>Prepaid subscription</h2>
-                    <p>Choose a package, then pay or request admin review</p>
+                    <p>
+                      {paymentControlsDisabled
+                        ? "Your free trial is active; payment options open after the trial."
+                        : "Choose a package, then pay or request admin review"}
+                    </p>
                   </div>
                   <CreditCard size={18} />
                 </div>
@@ -990,6 +1006,15 @@ export function OwnerDesk({
                     Current access ends {new Date(subscriptionAccess.end).toLocaleString("en-KE")}.
                   </p>
                 )}
+                {trialEnd !== null && (
+                  <div className="banner-line mt-3" role="status">
+                    <CreditCard size={16} />
+                    <span>
+                      Free trial active: {trialRemaining} remaining. Payments open after{" "}
+                      {new Date(trialEnd).toLocaleString("en-KE")}.
+                    </span>
+                  </div>
+                )}
                 {subscriptionAccess?.owner_locked && (
                   <div className="banner-line banner-danger mt-3">
                     <CreditCard size={16} />
@@ -998,8 +1023,12 @@ export function OwnerDesk({
                 )}
                 <div className="form-fields mt-3">
                   <Field label="Prepaid package">
-                    <Select value={activePackageId} onValueChange={setPackageId}>
-                      <SelectTrigger>
+                    <Select
+                      value={activePackageId}
+                      onValueChange={setPackageId}
+                      disabled={paymentControlsDisabled}
+                    >
+                      <SelectTrigger aria-label="Prepaid package">
                         <SelectValue placeholder="Loading packages…" />
                       </SelectTrigger>
                       <SelectContent>
@@ -1015,8 +1044,9 @@ export function OwnerDesk({
                     <Select
                       value={payMode}
                       onValueChange={(value) => setPayMode(value as "manual" | "stk")}
+                      disabled={paymentControlsDisabled}
                     >
-                      <SelectTrigger>
+                      <SelectTrigger aria-label="Payment method">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -1034,13 +1064,19 @@ export function OwnerDesk({
                       <Field label="Owner’s M-Pesa phone">
                         <Input
                           type="tel"
+                          aria-label="Owner M-Pesa phone"
                           value={mpesaPhone}
                           onChange={(event) => setMpesaPhone(event.target.value)}
                           placeholder="07xx xxx xxx"
+                          disabled={paymentControlsDisabled}
                           required
                         />
                       </Field>
-                      <Button disabled={busy || !selectedPackage || stkRecoveryRequired}>
+                      <Button
+                        disabled={
+                          busy || paymentControlsDisabled || !selectedPackage || stkRecoveryRequired
+                        }
+                      >
                         <CreditCard size={14} />
                         Send M-Pesa prompt
                       </Button>
@@ -1067,13 +1103,19 @@ export function OwnerDesk({
                     <form className="form-fields" onSubmit={submitManualPayment}>
                       <Field label="M-Pesa transaction code">
                         <Input
+                          aria-label="M-Pesa transaction code"
                           value={manualRef}
                           onChange={(event) => setManualRef(event.target.value.toUpperCase())}
                           maxLength={40}
+                          disabled={paymentControlsDisabled}
                           required
                         />
                       </Field>
-                      <Button type="submit" variant="outline" disabled={busy || !selectedPackage}>
+                      <Button
+                        type="submit"
+                        variant="outline"
+                        disabled={busy || paymentControlsDisabled || !selectedPackage}
+                      >
                         Request admin approval
                       </Button>
                     </form>

@@ -1,6 +1,7 @@
 import type { Tables } from "@/integrations/supabase/types";
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
+export const TRIAL_DURATION_MS = 7 * DAY_MS;
 export const GRACE_DURATION_MS = 2 * DAY_MS;
 export const SHIFT_GRACE_DURATION_MS = 2 * DAY_MS;
 
@@ -75,6 +76,17 @@ export function getSubscriptionStatus(
   storedStatus: string | null = null,
 ): SubscriptionStatus {
   return getSubscriptionAccess(trialEndsAt, currentPeriodEnd, now, storedStatus).status;
+}
+
+/** Human-readable remaining trial time for the owner desk. Round up to the
+ * next hour so a nearly expired trial never displays as already finished. */
+export function formatTrialRemaining(end: number, now: number): string {
+  const totalHours = Math.max(0, Math.ceil((end - now) / (60 * 60 * 1000)));
+  const days = Math.floor(totalHours / 24);
+  const hours = totalHours % 24;
+  const hourLabel = `${hours} hour${hours === 1 ? "" : "s"}`;
+  if (days === 0) return hourLabel;
+  return `${days} day${days === 1 ? "" : "s"}${hours ? ` ${hourLabel}` : ""}`;
 }
 
 /** Daraja uses the full international number; staff roster codes use the

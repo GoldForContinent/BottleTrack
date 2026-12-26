@@ -181,6 +181,36 @@
     width: min(100% - 32px, 1260px);
     margin-inline: auto;
   }
+  .homepage-shell {
+    position: relative;
+    isolation: isolate;
+  }
+  /* Free Pexels photo by Teruo Kondo; attribution is appreciated, not required:
+     https://www.pexels.com/photo/alcohol-bottles-in-bar-in-dark-13722817/ */
+  .homepage-background {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background:
+      linear-gradient(110deg, rgb(8 12 9 / 0.96) 0%, rgb(8 12 9 / 0.86) 44%, rgb(8 12 9 / 0.62) 100%),
+      linear-gradient(0deg, rgb(8 12 9 / 0.62) 0%, rgb(8 12 9 / 0.18) 100%),
+      url("/images/homepage-bar-background.jpg") center / cover no-repeat;
+    background-color: var(--background);
+  }
+  .homepage-shell > :not(.homepage-background) {
+    position: relative;
+    z-index: 1;
+  }
+  .homepage-shell .form-panel {
+    background: var(--card);
+    background: color-mix(in oklab, var(--card) 86%, transparent);
+    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(16px);
+  }
+  .homepage-shell .display-title {
+    text-shadow: 0 2px 24px rgb(0 0 0 / 0.35);
+  }
   .public-topbar,
   .app-topbar {
     display: flex;

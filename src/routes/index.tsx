@@ -150,7 +150,8 @@ function HomePage() {
   }
 
   return (
-    <main className="page-shell">
+    <main className="page-shell homepage-shell">
+      <div className="homepage-background" aria-hidden="true" />
       <header className="public-topbar">
         <div className="brand-lockup">
           <span className="brand-stamp">
@@ -223,8 +224,8 @@ function HomePage() {
               ))}
             </div>
             <p className="field-help">
-              Choose a package after signup in the owner desk. Pay by M-Pesa; manual payments are
-              reviewed by an administrator.
+              New bar accounts include a free 7-day trial. Choose a prepaid package after the trial;
+              pay by M-Pesa, and manual payments are reviewed by an administrator.
             </p>
           </div>
         </section>

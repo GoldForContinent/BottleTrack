@@ -1550,6 +1550,98 @@
     flex: none;
     color: var(--muted-foreground);
   }
+  .legacy-debt-builder {
+    display: grid;
+    gap: 14px;
+    padding: 14px;
+    border: 1px solid color-mix(in oklab, var(--ledger-line) 70%, transparent);
+    border-radius: 12px;
+    background: color-mix(in oklab, var(--muted) 35%, transparent);
+  }
+  .legacy-debt-builder .section-head {
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .legacy-debt-builder .section-head h3 {
+    font-size: 14px;
+  }
+  .legacy-debt-builder .section-head p {
+    margin-top: 4px;
+    font-size: 12px;
+    line-height: 1.5;
+  }
+  .legacy-debt-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
+    padding: 12px 0;
+    border-bottom: 1px solid color-mix(in oklab, var(--ledger-line) 55%, transparent);
+  }
+  .legacy-debt-item:last-child {
+    border-bottom: 0;
+    padding-bottom: 0;
+  }
+  .legacy-debt-item > .form-field:first-child {
+    grid-column: 1 / -1;
+  }
+  .legacy-debt-item-numbers {
+    display: grid;
+    grid-template-columns: minmax(70px, 0.65fr) minmax(120px, 1fr);
+    gap: 8px;
+  }
+  .legacy-debt-item > .data-row-side {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    justify-content: flex-end;
+    gap: 3px;
+  }
+  .legacy-debt-item > .data-row-side > span {
+    white-space: nowrap;
+  }
+  .legacy-debt-builder > .form-field > input[readonly] {
+    background: color-mix(in oklab, var(--muted) 65%, transparent);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+  .legacy-debt-purchase {
+    align-items: flex-start;
+  }
+  .legacy-debt-purchase > span:first-child {
+    min-width: 0;
+  }
+  .legacy-debt-purchase .debt-purchase-meta {
+    min-width: 0;
+    text-align: right;
+  }
+  .legacy-debt-purchase .debt-purchase-meta > span,
+  .legacy-debt-line {
+    display: block;
+  }
+  .legacy-debt-purchase .debt-purchase-meta strong {
+    display: block;
+    margin-top: 4px;
+  }
+  @media (max-width: 480px) {
+    .legacy-debt-item {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .legacy-debt-item > .data-row-side {
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .legacy-debt-item-numbers {
+      grid-template-columns: minmax(70px, 0.65fr) minmax(120px, 1fr);
+    }
+    .legacy-debt-purchase {
+      flex-direction: column;
+      gap: 5px;
+    }
+    .legacy-debt-purchase .debt-purchase-meta {
+      text-align: left;
+    }
+  }
   /* 360px: keep the top bar to a single row — the Kaunta wordmark and chip
      labels drop out; bar name, shift time, sync icon and account stay. */
   @media (max-width: 480px) {

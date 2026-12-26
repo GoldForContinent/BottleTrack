@@ -9,6 +9,7 @@ import {
 } from "@/lib/kaunta.rules";
 import type { SubscriptionAccess, SubscriptionPackage } from "@/lib/kaunta.rules";
 import type { MoneyStatement } from "@/lib/kaunta.money";
+import { legacyDebtTotal } from "@/lib/kaunta.debt";
 import {
   latestClosedRow,
   visibleChangeForStaff,
@@ -729,6 +730,16 @@ export const adjustDebt = createServerFn({ method: "POST" })
         amount: z.number().int().positive().max(10000000),
         action: z.enum(["add", "payment"]),
         method: z.enum(["cash", "mpesa"]).default("cash"),
+        items: z
+          .array(
+            z.object({
+              description: z.string().trim().min(1).max(120),
+              quantity: z.number().int().positive().max(1_000_000),
+              amount: z.number().int().positive().max(100_000_000),
+            }),
+          )
+          .max(50)
+          .optional(),
         operationId: z.string().uuid().optional(),
         occurredAt: z.number().int().positive().optional(),
         syncedAt: z.number().int().positive().optional(),
@@ -737,12 +748,41 @@ export const adjustDebt = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
+    const operationId = data.operationId ?? crypto.randomUUID();
+    const hasItemizedPayload = data.items !== undefined;
+    const items = data.items ?? [];
+
+    if (data.action === "add" && hasItemizedPayload) {
+      if (items.length === 0) throw new Error("Add at least one book entry.");
+      const total = legacyDebtTotal(items);
+      if (!Number.isSafeInteger(total) || total <= 0 || total > 2_147_483_647) {
+        throw new Error("The legacy debt total is too large.");
+      }
+      if (total !== data.amount) {
+        throw new Error("The item total does not match the debt amount.");
+      }
+      return objectResult(
+        await callRpc(context.supabase, "adjust_legacy_debt_timed", {
+          p_name: data.name,
+          p_items: items,
+          p_oid: operationId,
+          p_occurred_at: data.occurredAt ?? null,
+          p_synced_at: data.syncedAt ?? null,
+          p_shift_id: data.shiftId ?? null,
+        }),
+      );
+    }
+
+    if (data.action === "payment" && items.length > 0) {
+      throw new Error("Book entries can only be added as debt, not as a payment.");
+    }
+
     const { data: result, error } = await context.supabase.rpc("adjust_customer_debt_timed", {
       p_name: data.name,
       p_amount: data.amount,
       p_action: data.action,
       p_method: data.method,
-      p_oid: data.operationId ?? crypto.randomUUID(),
+      p_oid: operationId,
       p_occurred_at: data.occurredAt ?? null,
       p_synced_at: data.syncedAt ?? null,
       p_shift_id: data.shiftId ?? null,

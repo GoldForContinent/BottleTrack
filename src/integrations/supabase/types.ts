@@ -592,6 +592,7 @@ export type Database = {
           cost_per_unit: number | null
           drink: string
           id: number
+          legacy_items: Json | null
           note: string
           operation_id: string | null
           owner_flagged: boolean
@@ -614,6 +615,7 @@ export type Database = {
           cost_per_unit?: number | null
           drink: string
           id?: number
+          legacy_items?: Json | null
           note?: string
           operation_id?: string | null
           owner_flagged?: boolean
@@ -636,6 +638,7 @@ export type Database = {
           cost_per_unit?: number | null
           drink?: string
           id?: number
+          legacy_items?: Json | null
           note?: string
           operation_id?: string | null
           owner_flagged?: boolean
@@ -997,6 +1000,17 @@ export type Database = {
           p_action: string
           p_amount: number
           p_method?: string
+          p_name: string
+          p_oid?: string
+          p_occurred_at?: number | null
+          p_synced_at?: number | null
+          p_shift_id?: string | null
+        }
+        Returns: Json
+      }
+      adjust_legacy_debt_timed: {
+        Args: {
+          p_items: Json
           p_name: string
           p_oid?: string
           p_occurred_at?: number | null

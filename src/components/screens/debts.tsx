@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { ChevronRight, Phone, Plus } from "lucide-react";
+import { ChevronRight, Phone, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -15,8 +15,21 @@ import { adjustDebt, setDebtPhone } from "@/lib/kaunta.functions";
 import { formatKes } from "@/lib/kaunta.rules";
 import { type Dashboard, Field, EmptyNote } from "./shared";
 import { runOffline, offlineResultMessage } from "@/lib/kaunta.offline.execution";
+import {
+  blankLegacyDebtItem,
+  legacyDebtTotal,
+  normalizeLegacyDebtItems,
+  parseLegacyDebtItems,
+  type LegacyDebtItemDraft,
+} from "@/lib/kaunta.debt";
 
 type DebtSheet = { kind: "customer"; name: string } | { kind: "new" } | null;
+
+function draftLineTotal(item: LegacyDebtItemDraft): number {
+  const quantity = Number(item.quantity);
+  const amount = Number(item.amount);
+  return Number.isFinite(quantity) && Number.isFinite(amount) ? quantity * amount : 0;
+}
 
 export function DebtsView({
   data,
@@ -30,6 +43,7 @@ export function DebtsView({
   const [sheet, setSheet] = useState<DebtSheet>(null);
   const [name, setName] = useState("");
   const [amount, setAmount] = useState("");
+  const [items, setItems] = useState<LegacyDebtItemDraft[]>(() => [blankLegacyDebtItem()]);
   const [action, setAction] = useState<"add" | "payment">("payment");
   const [method, setMethod] = useState<"cash" | "mpesa">("cash");
   const [operationId, setOperationId] = useState("");
@@ -62,6 +76,7 @@ export function DebtsView({
   function openCustomer(debtName: string) {
     setName(debtName);
     setAmount("");
+    setItems([blankLegacyDebtItem()]);
     setAction("payment");
     setMethod("cash");
     setOperationId(crypto.randomUUID());
@@ -73,6 +88,7 @@ export function DebtsView({
   function openNew() {
     setName("");
     setAmount("");
+    setItems([blankLegacyDebtItem()]);
     setAction("add");
     setMethod("cash");
     setOperationId(crypto.randomUUID());
@@ -80,19 +96,47 @@ export function DebtsView({
     setSheet({ kind: "new" });
   }
 
+  function updateItem(index: number, field: keyof LegacyDebtItemDraft, value: string) {
+    setItems((current) =>
+      current.map((item, itemIndex) => (itemIndex === index ? { ...item, [field]: value } : item)),
+    );
+  }
+
+  function addItem() {
+    setItems((current) => (current.length >= 50 ? current : [...current, blankLegacyDebtItem()]));
+  }
+
+  function removeItem(index: number) {
+    setItems((current) =>
+      current.length === 1
+        ? [blankLegacyDebtItem()]
+        : current.filter((_, itemIndex) => itemIndex !== index),
+    );
+  }
+
+  const legacyTotal = items.reduce((sum, item) => sum + draftLineTotal(item), 0);
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setBusy(true);
     setMessage("");
     try {
+      if (!name.trim()) throw new Error("Enter the customer name.");
+      const normalizedItems = action === "add" ? normalizeLegacyDebtItems(items) : [];
+      const debtAmount = action === "add" ? legacyDebtTotal(normalizedItems) : Number(amount);
+      if (!Number.isSafeInteger(debtAmount) || debtAmount <= 0 || debtAmount > 10_000_000) {
+        throw new Error("Enter a valid amount up to KES 10,000,000.");
+      }
+
       const execution = await runOffline(
         data,
         "debt",
         {
-          name,
-          amount: Number(amount),
+          name: name.trim(),
+          amount: debtAmount,
           action,
-          method,
+          method: action === "add" ? "cash" : method,
+          items: normalizedItems,
           operationId: operationId || crypto.randomUUID(),
           occurredAt: Date.now(),
           shiftId: currentShift?.id,
@@ -100,6 +144,7 @@ export function DebtsView({
         adjustFn,
       );
       setAmount("");
+      setItems([blankLegacyDebtItem()]);
       setOperationId(crypto.randomUUID());
       setSheet(null);
       setMessage(
@@ -147,7 +192,12 @@ export function DebtsView({
     activeCustomer === null
       ? []
       : data.debtSales.filter((sale) => sale.who === activeCustomer.name);
+  function legacyItemsForSale(sale: (typeof data.debtSales)[number]) {
+    const structured = parseLegacyDebtItems(sale.legacy_items);
+    return structured.length > 0 ? structured : parseLegacyDebtItems(sale.note);
+  }
   function purchaseLabel(sale: (typeof data.debtSales)[number]) {
+    if (legacyItemsForSale(sale).length > 0) return "Legacy book debt";
     if (sale.drink.startsWith("_")) return sale.note || "Debt added";
     return data.drinks.find((drink) => drink.id === sale.drink)?.name ?? sale.drink;
   }
@@ -271,21 +321,44 @@ export function DebtsView({
                 {purchases.length > 0 && (
                   <div className="debt-purchases">
                     <span className="metric-label">What they bought</span>
-                    {purchases.slice(0, 10).map((sale) => (
-                      <div className="debt-purchase" key={sale.id}>
-                        <span>
-                          {new Date(sale.t).toLocaleDateString("en-KE", {
-                            day: "numeric",
-                            month: "short",
-                          })}
-                          {" · "}
-                          {purchaseLabel(sale)}
-                        </span>
-                        <span className="debt-purchase-meta">
-                          ×{sale.qty} · {formatKes(sale.price)}
-                        </span>
-                      </div>
-                    ))}
+                    {purchases.slice(0, 10).map((sale) => {
+                      const legacyItems = legacyItemsForSale(sale);
+                      return (
+                        <div
+                          className={`debt-purchase${legacyItems.length > 0 ? " legacy-debt-purchase" : ""}`}
+                          key={sale.id}
+                        >
+                          <span>
+                            {new Date(sale.t).toLocaleDateString("en-KE", {
+                              day: "numeric",
+                              month: "short",
+                            })}
+                            {" · "}
+                            {purchaseLabel(sale)}
+                          </span>
+                          <span className="debt-purchase-meta">
+                            {legacyItems.length > 0 ? (
+                              <span>
+                                {legacyItems.map((item, itemIndex) => (
+                                  <span
+                                    className="legacy-debt-line"
+                                    key={`${itemIndex}-${item.description}-${item.quantity}-${item.amount}`}
+                                  >
+                                    {item.quantity} × {item.description} ·{" "}
+                                    {formatKes(item.amount * item.quantity)}
+                                  </span>
+                                ))}
+                                <strong>Total: {formatKes(legacyDebtTotal(legacyItems))}</strong>
+                              </span>
+                            ) : (
+                              <>
+                                ×{sale.qty} · {formatKes(sale.price)}
+                              </>
+                            )}
+                          </span>
+                        </div>
+                      );
+                    })}
                     {purchases.length > 10 && (
                       <span className="metric-note">+{purchases.length - 10} earlier charges</span>
                     )}
@@ -325,17 +398,96 @@ export function DebtsView({
                 </Select>
               </Field>
             )}
-            <Field label="Amount · KES">
-              <Input
-                value={amount}
-                onChange={(event) => setAmount(event.target.value)}
-                required
-                type="number"
-                min="1"
-                step="1"
-                inputMode="numeric"
-              />
-            </Field>
+            {action === "add" ? (
+              <section className="legacy-debt-builder" aria-labelledby="legacy-debt-heading">
+                <div className="section-head">
+                  <div>
+                    <h3 id="legacy-debt-heading">Manual book entries</h3>
+                    <p>
+                      Describe exactly what they took. These are historical debts and do not deduct
+                      current stock.
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={addItem}
+                    disabled={items.length >= 50}
+                  >
+                    <Plus size={14} /> Add row
+                  </Button>
+                </div>
+                <div className="data-list">
+                  {items.map((item, index) => (
+                    <div className="legacy-debt-item" key={index}>
+                      <Field label={`Description ${index + 1}`}>
+                        <Input
+                          value={item.description}
+                          onChange={(event) => updateItem(index, "description", event.target.value)}
+                          required
+                          maxLength={120}
+                          placeholder="e.g. Two whisky bottles"
+                        />
+                      </Field>
+                      <div className="legacy-debt-item-numbers">
+                        <Field label="Quantity">
+                          <Input
+                            type="number"
+                            min="1"
+                            step="1"
+                            inputMode="numeric"
+                            value={item.quantity}
+                            onChange={(event) => updateItem(index, "quantity", event.target.value)}
+                            required
+                          />
+                        </Field>
+                        <Field label="Unit amount · KES">
+                          <Input
+                            type="number"
+                            min="1"
+                            step="1"
+                            inputMode="numeric"
+                            value={item.amount}
+                            onChange={(event) => updateItem(index, "amount", event.target.value)}
+                            required
+                          />
+                        </Field>
+                      </div>
+                      <div className="data-row-side">
+                        <span className="metric-note">
+                          Line total {formatKes(draftLineTotal(item))}
+                        </span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => removeItem(index)}
+                          aria-label={`Remove book entry ${index + 1}`}
+                        >
+                          <Trash2 size={15} />
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <Field label="Total debt · KES">
+                  <Input value={formatKes(legacyTotal)} readOnly aria-readonly="true" />
+                </Field>
+              </section>
+            ) : (
+              <Field label="Amount · KES">
+                <Input
+                  value={amount}
+                  onChange={(event) => setAmount(event.target.value)}
+                  required
+                  type="number"
+                  min="1"
+                  step="1"
+                  inputMode="numeric"
+                />
+              </Field>
+            )}
             {message && (
               <p className="inline-message success" role="status">
                 {message}

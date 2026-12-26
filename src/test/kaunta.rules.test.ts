@@ -5,6 +5,8 @@ import {
   GRACE_DURATION_MS,
   PREPAID_PACKAGES,
   SHIFT_GRACE_DURATION_MS,
+  TRIAL_DURATION_MS,
+  formatTrialRemaining,
   getSubscriptionAccess,
   getSubscriptionStatus,
   normalizeKenyanPhone,
@@ -55,6 +57,14 @@ describe("Kaunta prepaid subscription rules", () => {
       { id: "7d", days: 7, amount_ksh: 240 },
       { id: "30d", days: 30, amount_ksh: 999 },
     ]);
+  });
+
+  it("formats the remaining seven-day trial without showing expired time", () => {
+    expect(TRIAL_DURATION_MS).toBe(7 * DAY_MS);
+    expect(formatTrialRemaining(8 * DAY_MS, DAY_MS)).toBe("7 days");
+    expect(formatTrialRemaining(8 * DAY_MS + 2 * 3_600_000, DAY_MS)).toBe("7 days 2 hours");
+    expect(formatTrialRemaining(2 * 3_600_000, 0)).toBe("2 hours");
+    expect(formatTrialRemaining(0, DAY_MS)).toBe("0 hours");
   });
 
   it("keeps access active through the preserved paid end date", () => {

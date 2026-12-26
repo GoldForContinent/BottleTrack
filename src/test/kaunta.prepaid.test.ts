@@ -10,6 +10,7 @@ const OWNER = "00000000-0000-0000-0000-000000000001";
 const STAFF = "00000000-0000-0000-0000-000000000002";
 const OWNER_B = "00000000-0000-0000-0000-000000000003";
 const ADMIN = "00000000-0000-0000-0000-000000000004";
+const NEW_OWNER = "00000000-0000-0000-0000-000000000005";
 const IDS = { OWNER, STAFF, OWNER_B, ADMIN };
 type JsonResult = Record<string, unknown>;
 
@@ -466,6 +467,171 @@ describe("prepaid subscriptions and payments", () => {
       await expect(
         db.query("UPDATE public.shifts SET close_at = NULL WHERE id = 'shift-a'"),
       ).rejects.toThrow("new shifts are blocked");
+    });
+  }, 30_000);
+
+  it("starts one seven-day trial for a new bar and opens payments after expiry", async () => {
+    await withDatabase(async (db, now) => {
+      await db.query(
+        "INSERT INTO auth.users(id, email, email_confirmed_at) VALUES ($1, $2, now())",
+        [NEW_OWNER, "new-owner@test"],
+      );
+      // The schema's auth-user trigger creates the profile automatically.
+      await db.query("UPDATE public.profiles SET phone = '0712345681' WHERE id = $1", [NEW_OWNER]);
+
+      const created = await rpc(
+        db,
+        NEW_OWNER,
+        "SELECT public.create_bar_account('Trial Bar', 'club', 'stk') AS result",
+      );
+      expect(created).toMatchObject({
+        status: "trial",
+        trial_days: 7,
+        prepaid_required: true,
+        role: "owner",
+      });
+      const barId = String(created["bar_id"]);
+      const subscription = await db.query<{
+        bar_id: string;
+        status: string;
+        trial_ends_at: number;
+        current_period_end: number | null;
+        updated_at: number;
+      }>(
+        "SELECT bar_id, status, trial_ends_at, current_period_end, updated_at FROM public.subscriptions WHERE bar_id = $1",
+        [barId],
+      );
+      expect(subscription.rows[0]).toMatchObject({
+        bar_id: barId,
+        status: "trial",
+        current_period_end: null,
+      });
+      const trial = subscription.rows[0];
+      expect(trial).toBeDefined();
+      expect(trial!.trial_ends_at - trial!.updated_at).toBe(7 * DAY);
+      expect(created["trial_ends_at"]).toBe(trial!.trial_ends_at);
+      expect(
+        await rpc(db, NEW_OWNER, "SELECT public.get_subscription_access() AS result"),
+      ).toMatchObject({
+        status: "trial",
+        owner_locked: false,
+        shifts_blocked: false,
+      });
+
+      await expect(
+        rpc(db, NEW_OWNER, "SELECT public.create_manual_payment_request('1d', 'EARLY1') AS result"),
+      ).rejects.toThrow("free trial");
+      await expect(
+        rpc(
+          db,
+          NEW_OWNER,
+          "SELECT public.create_stk_payment_request('1d', '0712345681') AS result",
+        ),
+      ).rejects.toThrow("free trial");
+      await expect(
+        serviceRpc(db, "SELECT public.apply_subscription_package($1, '1d', $2) AS result", [
+          barId,
+          now,
+        ]),
+      ).rejects.toThrow("free trial");
+      await expect(
+        serviceRpc(
+          db,
+          "SELECT public.admin_set_subscription_server($1::uuid, $2, 'activate', 30, NULL) AS result",
+          [ADMIN, barId],
+        ),
+      ).rejects.toThrow("free trial");
+
+      // A pre-existing pending request cannot be activated by an administrator
+      // while the trial is live; rejection and failure reconciliation remain possible.
+      await db.query(
+        `INSERT INTO public.payments(
+          id, bar_id, amount, mpesa_ref, phone, status, verified_by, package_id, package_days, created_at
+         ) VALUES ('trial-manual-fixture', $1, 35, 'TRIALFIX', '254712345681', 'pending', 'manual', '1d', 1, $2)`,
+        [barId, now],
+      );
+      await expect(
+        rpc(
+          db,
+          ADMIN,
+          "SELECT public.review_manual_payment('trial-manual-fixture', 'approve', '', '1d') AS result",
+        ),
+      ).rejects.toThrow("free trial");
+      expect(
+        await db.query("SELECT status FROM public.subscriptions WHERE bar_id = $1", [barId]),
+      ).toMatchObject({ rows: [{ status: "trial" }] });
+      expect(
+        await db.query("SELECT status FROM public.payments WHERE id = 'trial-manual-fixture'"),
+      ).toMatchObject({ rows: [{ status: "pending" }] });
+
+      await db.query(
+        `INSERT INTO public.payments(
+          id, bar_id, amount, phone, status, verified_by, package_id, package_days, checkout_id, created_at
+         ) VALUES ('trial-stk-fixture', $1, 35, '254712345681', 'pending', 'stk', '1d', 1, 'ws_CO_trial_early', $2)`,
+        [barId, now],
+      );
+      await expect(
+        serviceRpc(
+          db,
+          "SELECT public.apply_verified_stk_payment('ws_CO_trial_early', 0, 'QKEARLY1', 35, '0712345681') AS result",
+        ),
+      ).rejects.toThrow("free trial");
+      expect(
+        await db.query("SELECT status FROM public.payments WHERE id = 'trial-stk-fixture'"),
+      ).toMatchObject({ rows: [{ status: "pending" }] });
+      expect(
+        await db.query("SELECT status FROM public.subscriptions WHERE bar_id = $1", [barId]),
+      ).toMatchObject({ rows: [{ status: "trial" }] });
+
+      await expect(
+        rpc(db, NEW_OWNER, "SELECT public.create_bar_account('Second Trial') AS result"),
+      ).rejects.toThrow("already has a bar role");
+
+      // Once the trial is in its existing grace window, the original manual and
+      // verified STK payment flows work without backfilling or changing other bars.
+      await db.query("UPDATE public.subscriptions SET trial_ends_at = $1 WHERE bar_id = $2", [
+        now - DAY,
+        barId,
+      ]);
+      expect(
+        await rpc(db, NEW_OWNER, "SELECT public.get_subscription_access() AS result"),
+      ).toMatchObject({
+        status: "grace",
+        owner_locked: false,
+      });
+      const manual = await rpc(
+        db,
+        NEW_OWNER,
+        "SELECT public.create_manual_payment_request('1d', 'AFTER1') AS result",
+      );
+      expect(manual).toMatchObject({ status: "pending", amount_ksh: 35 });
+      expect(
+        await rpc(
+          db,
+          ADMIN,
+          `SELECT public.review_manual_payment('${manual["payment_id"]}', 'approve', '', '1d') AS result`,
+        ),
+      ).toMatchObject({ ok: true, status: "paid" });
+
+      const stk = await rpc(
+        db,
+        NEW_OWNER,
+        "SELECT public.create_stk_payment_request('1d', '0712345681') AS result",
+      );
+      await rpc(
+        db,
+        NEW_OWNER,
+        `SELECT public.attach_stk_checkout('${stk["payment_id"]}', 'ws_CO_trial_after') AS result`,
+      );
+      expect(
+        await serviceRpc(
+          db,
+          "SELECT public.apply_verified_stk_payment('ws_CO_trial_after', 0, 'QKTRIAL1', 35, '0712345681') AS result",
+        ),
+      ).toMatchObject({ ok: true, already: false });
+      expect(
+        await db.query("SELECT status FROM public.subscriptions WHERE bar_id = $1", [barId]),
+      ).toMatchObject({ rows: [{ status: "active" }] });
     });
   }, 30_000);
 });

@@ -14,6 +14,7 @@ import {
   CreditCard,
   History,
   LayoutDashboard,
+  LoaderCircle,
   ChevronDown,
   Clock,
   LogOut,
@@ -244,6 +245,7 @@ function AppPage() {
   const [queueReviewOpen, setQueueReviewOpen] = useState(false);
   const [queueBusy, setQueueBusy] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [saleSaving, setSaleSaving] = useState(false);
   const [lightMode, setLightMode] = useState(false);
   const [chargeConfirmOpen, setChargeConfirmOpen] = useState(false);
   // Post-charge receipt: a short-lived centered card replaces the old
@@ -1330,12 +1332,41 @@ function AppPage() {
                   disabled={busy}
                   onClick={() => {
                     setChargeConfirmOpen(false);
-                    void chargeRound();
+                    setSaleSaving(true);
+                    void chargeRound()
+                      .catch((error) => {
+                        setBusy(false);
+                        setNotice(
+                          error instanceof Error ? error.message : "Could not record this sale.",
+                        );
+                      })
+                      .finally(() => setSaleSaving(false));
                   }}
                 >
                   Confirm — charge {formatKes(roundTotal)}
                 </Button>
               </DialogFooter>
+            </DialogContent>
+          </Dialog>
+
+          <Dialog open={saleSaving} onOpenChange={() => undefined}>
+            <DialogContent
+              className="max-w-sm"
+              showCloseButton={false}
+              onEscapeKeyDown={(event) => event.preventDefault()}
+              onPointerDownOutside={(event) => event.preventDefault()}
+            >
+              <DialogHeader className="items-center sm:text-center">
+                <LoaderCircle
+                  size={42}
+                  className="animate-spin text-[var(--primary)]"
+                  aria-hidden="true"
+                />
+                <DialogTitle>Recording sale</DialogTitle>
+              </DialogHeader>
+              <p className="metric-note text-center" role="status" aria-live="polite">
+                Saving the sale and updating stock. Please wait.
+              </p>
             </DialogContent>
           </Dialog>
 

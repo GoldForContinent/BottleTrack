@@ -12,6 +12,7 @@ import {
 import { getSalesReport, returnSale } from "@/lib/kaunta.functions";
 import { formatKes } from "@/lib/kaunta.rules";
 import { type Dashboard, type Drink, type Sale, EmptyNote } from "./shared";
+import { runOffline, offlineResultMessage } from "@/lib/kaunta.offline.execution";
 
 export type ChangeRow = Dashboard["changes"][number];
 
@@ -294,18 +295,21 @@ export function HistoryView({
     setReturnOperationId(operationId);
     setBusyId(returnTarget.id);
     try {
-      await returnFn({
-        data: {
+      const execution = await runOffline(
+        data,
+        "return",
+        {
           saleId: returnTarget.id,
           operationId,
           occurredAt: Date.now(),
           ...(currentShift ? { shiftId: currentShift.id } : {}),
         },
-      });
+        returnFn,
+      );
       setReturnTarget(null);
       setReturnOperationId("");
-      await onRefresh();
-      setMessage("Sale returned and stock restored.");
+      if (execution.status === "synced") await onRefresh();
+      setMessage(offlineResultMessage(execution, "Sale returned and stock restored."));
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not return this sale.");
     } finally {

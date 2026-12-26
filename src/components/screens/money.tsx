@@ -21,6 +21,7 @@ import { getMoneyStatement, recordMoney, setMoneyCutover } from "@/lib/kaunta.fu
 import type { MoneyStatement } from "@/lib/kaunta.money";
 import { formatKes } from "@/lib/kaunta.rules";
 import { type Dashboard, Field } from "./shared";
+import { runOffline, offlineResultMessage } from "@/lib/kaunta.offline.execution";
 
 type Account = "cash" | "mpesa";
 type Category =
@@ -114,8 +115,10 @@ export function MoneySheet({
     setBusy(true);
     setMessage("");
     try {
-      await recordFn({
-        data: {
+      const execution = await runOffline(
+        data,
+        "money",
+        {
           category,
           account:
             category === "Cash added" ? "cash" : category === "M-Pesa charges" ? "mpesa" : account,
@@ -126,12 +129,13 @@ export function MoneySheet({
           shiftId: currentShift?.id,
           operationId: operationId || crypto.randomUUID(),
         },
-      });
+        recordFn,
+      );
       setAmount("");
       setNote("");
       setOperationId(crypto.randomUUID());
-      setMessage("Money movement recorded.");
-      await Promise.all([onRefresh(), loadStatement()]);
+      setMessage(offlineResultMessage(execution, "Money movement recorded."));
+      if (execution.status === "synced") await Promise.all([onRefresh(), loadStatement()]);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not record the money movement.");
     } finally {
@@ -144,20 +148,29 @@ export function MoneySheet({
     setBusy(true);
     setMessage("");
     try {
-      await cutoverFn({
-        data: {
+      const execution = await runOffline(
+        data,
+        "money_cutover",
+        {
           cutoverAt: Date.now(),
           cashOpening: Number(cutoverCash) || 0,
           mpesaOpening: Number(cutoverMpesa) || 0,
           note: cutoverNote.trim() || "Physical opening count",
+          operationId: crypto.randomUUID(),
+          occurredAt: Date.now(),
         },
-      });
+        cutoverFn,
+      );
       setCutoverCash("");
       setCutoverMpesa("");
       setCutoverNote("");
-      setMessage("Opening count saved. Older records remain history.");
-      await loadStatement();
-      await onRefresh();
+      setMessage(
+        offlineResultMessage(execution, "Opening count saved. Older records remain history."),
+      );
+      if (execution.status === "synced") {
+        await loadStatement();
+        await onRefresh();
+      }
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not save the opening count.");
     } finally {

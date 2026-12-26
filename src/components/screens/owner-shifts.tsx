@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { setShift, shiftExpected } from "@/lib/kaunta.functions";
 import { formatKes } from "@/lib/kaunta.rules";
 import { type Dashboard, EmptyNote, Field } from "./shared";
+import { runOffline, offlineResultMessage } from "@/lib/kaunta.offline.execution";
 
 type Expected = {
   cash: number;
@@ -74,20 +75,29 @@ export function OwnerShiftPanel({
     setBusy(true);
     setMessage("");
     try {
-      await setShiftFn({
-        data: {
+      const operationId = crypto.randomUUID();
+      const execution = await runOffline(
+        data,
+        "shift",
+        {
           action: "close",
           id: selected.id,
           cash: countedCash,
           mpesa: countedMpesa,
           debt: countedDebt,
-          counts: note.trim() ? { variance_note: note.trim() } : {},
+          counts: {
+            ...(note.trim() ? { variance_note: note.trim() } : {}),
+            operation_id: operationId,
+          },
+          operationId,
+          occurredAt: Date.now(),
         },
-      });
+        setShiftFn,
+      );
       setSelectedId(null);
       setExpected(null);
-      setMessage("Shift handover saved.");
-      await onRefresh();
+      setMessage(offlineResultMessage(execution, "Shift handover saved."));
+      if (execution.status === "synced") await onRefresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not close this shift.");
     } finally {

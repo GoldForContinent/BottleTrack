@@ -28,6 +28,7 @@ import {
   Field,
   EmptyNote,
 } from "./shared";
+import { runOffline, offlineResultMessage } from "@/lib/kaunta.offline.execution";
 
 const catalogTabs = [
   { id: "popular", label: "Popular" },
@@ -278,22 +279,28 @@ export function CounterView({
     setCashTakeBusy(true);
     setCashTakeMsg(null);
     try {
-      await ownerCashTakeFn({
-        data: {
+      const result = await runOffline(
+        data,
+        "owner_cash_take",
+        {
           amount,
           note: cashTakeNote.trim(),
           operationId: crypto.randomUUID(),
           occurredAt: Date.now(),
           shiftId: currentShift?.id,
         },
-      });
+        ownerCashTakeFn,
+      );
       setCashTakeAmount("");
       setCashTakeNote("");
       setCashTakeMsg({
-        text: `Recorded ${formatKes(amount)} — the expected drawer total now accounts for it.`,
-        kind: "success",
+        text: offlineResultMessage(
+          result,
+          `Recorded ${formatKes(amount)} — the expected drawer total now accounts for it.`,
+        ),
+        kind: result.status === "conflict" ? "error" : "success",
       });
-      await onRefresh();
+      if (result.status === "synced") await onRefresh();
     } catch (error) {
       setCashTakeMsg({
         text: error instanceof Error ? error.message : "Could not record the cash take.",

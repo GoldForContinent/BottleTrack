@@ -45,6 +45,7 @@ import {
 } from "@/lib/kaunta.functions";
 import { formatKes, stockUnits } from "@/lib/kaunta.rules";
 import { type Dashboard, type Drink, type CupOption, Field, EmptyNote } from "./shared";
+import { runOffline, offlineResultMessage } from "@/lib/kaunta.offline.execution";
 
 export function StockView({
   data,
@@ -140,10 +141,21 @@ export function StockView({
     setBusy(true);
     setMessage("");
     try {
-      await saveDrinkFn({ data: { ...input, ...(editing ? { id: editing.id } : {}) } });
+      const execution = await runOffline(
+        data,
+        "product_save",
+        {
+          ...input,
+          ...(editing ? { id: editing.id } : {}),
+          occurredAt: Date.now(),
+          ...(currentShift ? { shiftId: currentShift.id } : {}),
+        },
+        saveDrinkFn,
+      );
       setProductSheetOpen(false);
       setEditing(null);
-      await onRefresh();
+      setMessage(offlineResultMessage(execution, "Product saved."));
+      if (execution.status === "synced") await onRefresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not save product.");
     } finally {
@@ -164,8 +176,10 @@ export function StockView({
     }
     setBusy(true);
     try {
-      await restockFn({
-        data: {
+      const execution = await runOffline(
+        data,
+        "restock",
+        {
           drinkId: selected.id,
           quantity: Number(quantity),
           note: "",
@@ -176,17 +190,21 @@ export function StockView({
           occurredAt: Date.now(),
           shiftId: currentShift?.id,
         },
-      });
+        restockFn,
+      );
       setQuantity("");
       setFundingMethod("owner");
       setPaidCost("");
       setReceiveOpen(false);
       setMessage(
-        fundedAmount > 0
-          ? `Stock received — ${fundingMethod === "drawer" ? "drawer" : "M-Pesa"} reduced by ${formatKes(fundedAmount)}.`
-          : "Stock received; no Cash or M-Pesa movement.",
+        offlineResultMessage(
+          execution,
+          fundedAmount > 0
+            ? `Stock received — ${fundingMethod === "drawer" ? "drawer" : "M-Pesa"} reduced by ${formatKes(fundedAmount)}.`
+            : "Stock received; no Cash or M-Pesa movement.",
+        ),
       );
-      await onRefresh();
+      if (execution.status === "synced") await onRefresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not record stock.");
     } finally {
@@ -199,19 +217,24 @@ export function StockView({
     if (!wasteTarget) return;
     setBusy(true);
     try {
-      await wasteFn({
-        data: {
+      const execution = await runOffline(
+        data,
+        "waste",
+        {
           drinkId: wasteTarget.id,
           quantity: Number(wasteQuantity),
           note: wasteNote,
           operationId: crypto.randomUUID(),
+          occurredAt: Date.now(),
+          ...(currentShift ? { shiftId: currentShift.id } : {}),
         },
-      });
+        wasteFn,
+      );
       setWasteQuantity("");
       setWasteNote("");
       setWasteTarget(null);
-      setMessage("Stock loss recorded.");
-      await onRefresh();
+      setMessage(offlineResultMessage(execution, "Stock loss recorded."));
+      if (execution.status === "synced") await onRefresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not record stock loss.");
     } finally {
@@ -226,27 +249,46 @@ export function StockView({
       const counted = Object.fromEntries(
         data.drinks.map((drink) => [drink.id, Number(counts[drink.id] ?? stockUnits(drink))]),
       );
-      const result = (await stocktakeFn({ data: { counts: counted, note } })) as {
-        variance_ok?: boolean;
-        expected_min?: number;
-        expected_max?: number;
-        ledger?: number;
-      } | null;
+      const execution = await runOffline(
+        data,
+        "stocktake",
+        {
+          counts: counted,
+          note,
+          operationId: crypto.randomUUID(),
+          occurredAt: Date.now(),
+          ...(currentShift ? { shiftId: currentShift.id } : {}),
+        },
+        stocktakeFn,
+      );
       setNote("");
       setCountOpen(false);
-      if (result && result.variance_ok === false) {
+      if (execution.status !== "synced") {
         setMessage(
-          `Shelf count saved, but it does NOT reconcile — expected sales ${formatKes(
-            Number(result.expected_min ?? 0),
-          )} to ${formatKes(Number(result.expected_max ?? 0))} since the last count, actual ${formatKes(
-            Number(result.ledger ?? 0),
-          )}. Review these numbers before trusting the ledger.`,
-          "error",
+          offlineResultMessage(execution, "Shelf count saved."),
+          execution.status === "conflict" ? "error" : "success",
         );
       } else {
-        setMessage("Shelf count saved — sales reconcile with the count.");
+        const result = execution.result as {
+          variance_ok?: boolean;
+          expected_min?: number;
+          expected_max?: number;
+          ledger?: number;
+        } | null;
+        if (result && result.variance_ok === false) {
+          setMessage(
+            `Shelf count saved, but it does NOT reconcile — expected sales ${formatKes(
+              Number(result.expected_min ?? 0),
+            )} to ${formatKes(Number(result.expected_max ?? 0))} since the last count, actual ${formatKes(
+              Number(result.ledger ?? 0),
+            )}. Review these numbers before trusting the ledger.`,
+            "error",
+          );
+        } else {
+          setMessage("Shelf count saved — sales reconcile with the count.");
+        }
+        await onRefresh();
       }
-      await onRefresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not save the shelf count.");
     } finally {
@@ -260,13 +302,28 @@ export function StockView({
     try {
       const quantity =
         action === "add" ? Number(barrelQty) : action === "set" ? Number(targetBarrels) : 0;
-      await barrelFn({ data: { drinkId: barrelDrink.id, action, quantity } });
-      setMessage(
-        action === "tap"
-          ? "Next barrel tapped. Old leftover was recorded as waste."
-          : "Sealed barrel count updated.",
+      const execution = await runOffline(
+        data,
+        "barrel",
+        {
+          drinkId: barrelDrink.id,
+          action,
+          quantity,
+          operationId: crypto.randomUUID(),
+          occurredAt: Date.now(),
+          ...(currentShift ? { shiftId: currentShift.id } : {}),
+        },
+        barrelFn,
       );
-      await onRefresh();
+      setMessage(
+        offlineResultMessage(
+          execution,
+          action === "tap"
+            ? "Next barrel tapped. Old leftover was recorded as waste."
+            : "Sealed barrel count updated.",
+        ),
+      );
+      if (execution.status === "synced") await onRefresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not update the barrel reserve.");
     } finally {
@@ -278,10 +335,22 @@ export function StockView({
     if (!removeTarget) return;
     setBusy(true);
     try {
-      await removeDrinkFn({ data: { id: removeTarget.id } });
+      const execution = await runOffline(
+        data,
+        "product_remove",
+        {
+          id: removeTarget.id,
+          operationId: crypto.randomUUID(),
+          occurredAt: Date.now(),
+          ...(currentShift ? { shiftId: currentShift.id } : {}),
+        },
+        removeDrinkFn,
+      );
       setRemoveTarget(null);
-      setMessage(`${removeTarget.name} removed from the stock list.`);
-      await onRefresh();
+      setMessage(
+        offlineResultMessage(execution, `${removeTarget.name} removed from the stock list.`),
+      );
+      if (execution.status === "synced") await onRefresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not remove the product.");
     } finally {

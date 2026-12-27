@@ -193,7 +193,12 @@
     z-index: 0;
     pointer-events: none;
     background:
-      linear-gradient(110deg, rgb(8 12 9 / 0.96) 0%, rgb(8 12 9 / 0.86) 44%, rgb(8 12 9 / 0.62) 100%),
+      linear-gradient(
+        110deg,
+        rgb(8 12 9 / 0.96) 0%,
+        rgb(8 12 9 / 0.86) 44%,
+        rgb(8 12 9 / 0.62) 100%
+      ),
       linear-gradient(0deg, rgb(8 12 9 / 0.62) 0%, rgb(8 12 9 / 0.18) 100%),
       url("/images/homepage-bar-background.jpg") center / cover no-repeat;
     background-color: var(--background);
@@ -1248,8 +1253,8 @@
       min-width: 600px;
     }
   }
-  /* History: Sales/Activity tabs, day groups with net totals, fixed
-     time | product | amount | payment | action columns. */
+  /* Consolidated History: one Nairobi calendar, three views, and readable
+     shift/day groups. All new row rules are scoped to this screen. */
   .history-head {
     display: flex;
     align-items: center;
@@ -1333,6 +1338,222 @@
   .activity-icon {
     flex: none;
     color: var(--muted-foreground);
+  }
+
+  .simplified-history .history-tabs {
+    width: fit-content;
+    margin-bottom: 16px;
+  }
+  .simplified-history .history-toolbar {
+    align-items: center;
+  }
+  .history-calendar-popover {
+    width: auto;
+    max-width: calc(100vw - 24px);
+    padding: 12px;
+  }
+  .history-calendar-note {
+    margin: 4px 0 0;
+    color: var(--muted-foreground);
+    font-size: 12px;
+    text-align: center;
+  }
+  .history-groups {
+    display: grid;
+    gap: 4px;
+  }
+  .simplified-history .history-row-list {
+    overflow: hidden;
+  }
+  .simplified-history .history-row {
+    display: grid;
+    grid-template-columns: 52px minmax(0, 1fr) auto 20px;
+    gap: 10px;
+    align-items: center;
+    width: 100%;
+    min-height: 64px;
+    border: 0;
+    border-bottom: 1px solid var(--ledger-line);
+    background: transparent;
+    padding: 11px 4px;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .simplified-history .history-row:last-child {
+    border-bottom: 0;
+  }
+  .simplified-history .history-row:hover,
+  .simplified-history .history-row:focus-visible {
+    background: color-mix(in oklab, var(--muted) 45%, transparent);
+    outline: none;
+  }
+  .simplified-history .history-row-main {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .simplified-history .history-row-main strong {
+    font-size: 14px;
+    line-height: 1.4;
+  }
+  .simplified-history .history-row-main > span {
+    color: var(--muted-foreground);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  .simplified-history .history-row-amount {
+    white-space: nowrap;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+  .simplified-history .history-row > svg {
+    color: var(--muted-foreground);
+  }
+  .history-pagination {
+    align-items: center;
+    justify-content: center;
+    margin-top: 16px;
+  }
+  .history-pagination > span {
+    color: var(--muted-foreground);
+    font-size: 12px;
+    text-align: center;
+  }
+  .history-detail-dialog {
+    max-width: 760px;
+    max-height: 85dvh;
+    overflow-y: auto;
+  }
+  .history-detail-sheet {
+    max-height: 88dvh;
+    overflow-y: auto;
+    border-radius: 18px 18px 0 0;
+    padding-bottom: max(24px, env(safe-area-inset-bottom));
+  }
+  .history-detail-content {
+    display: grid;
+    min-width: 0;
+    gap: 16px;
+  }
+  .history-detail-sentence {
+    margin: 0;
+    color: var(--foreground);
+    font-size: 15px;
+    font-weight: 650;
+    line-height: 1.5;
+  }
+  .history-detail-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 18px;
+    margin: 0;
+  }
+  .history-detail-row {
+    min-width: 0;
+    border-bottom: 1px solid var(--ledger-line);
+    padding-bottom: 7px;
+  }
+  .history-detail-row dt {
+    color: var(--muted-foreground);
+    font-size: 11px;
+    font-weight: 750;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .history-detail-row dd {
+    margin: 3px 0 0;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .history-detail-section {
+    display: grid;
+    gap: 10px;
+  }
+  .history-detail-section h3 {
+    margin: 0;
+    font-size: 14px;
+  }
+  .history-ledger-record {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 11px;
+  }
+  .history-ledger-record + .history-ledger-record {
+    margin-top: 10px;
+  }
+  .history-nested-grid {
+    grid-template-columns: 1fr;
+  }
+  .history-recorded-list {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+    padding-left: 20px;
+  }
+  .history-change-table {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  .history-change-head,
+  .history-change-row {
+    display: grid;
+    grid-template-columns: minmax(110px, 1fr) minmax(110px, 1fr) minmax(110px, 1fr);
+    gap: 10px;
+    min-width: 420px;
+    padding: 9px 11px;
+  }
+  .history-change-head {
+    background: var(--muted);
+    color: var(--muted-foreground);
+    font-size: 11px;
+    font-weight: 750;
+    text-transform: uppercase;
+  }
+  .history-change-row {
+    border-top: 1px solid var(--ledger-line);
+    font-size: 12px;
+  }
+  .history-change-row > * {
+    overflow-wrap: anywhere;
+  }
+  .history-snapshot-list {
+    display: grid;
+    gap: 10px;
+  }
+  .history-snapshot-product {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 11px;
+  }
+  .history-snapshot-product > strong {
+    display: block;
+    margin-bottom: 10px;
+    font-size: 13px;
+  }
+  .history-detail-action {
+    display: flex;
+    justify-content: flex-end;
+    border-top: 1px solid var(--ledger-line);
+    padding-top: 14px;
+  }
+  @media (max-width: 700px) {
+    .simplified-history .history-row {
+      grid-template-columns: 44px minmax(0, 1fr) 18px;
+      gap: 8px;
+    }
+    .simplified-history .history-row-amount {
+      display: none;
+    }
+    .history-detail-grid {
+      grid-template-columns: 1fr;
+    }
+    .history-detail-dialog,
+    .history-detail-sheet {
+      max-height: 90dvh;
+    }
   }
 
   /* Stock: sticky head with sub-tabs + search/actions; aligned table

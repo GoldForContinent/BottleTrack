@@ -20,7 +20,6 @@ import {
   historyAmount,
   historyChangedFields,
   historyCustomer,
-  historyData,
   historyEvents,
   historyFieldLabel,
   historyItemRows,
@@ -43,6 +42,36 @@ import {
   type HistoryShiftDetail,
   type HistorySnapshot,
 } from "@/lib/kaunta.history";
+
+// These identifiers remain on HistoryEvent for offline/replay actions, but are
+// not useful in the user-facing History detail.
+const internalDetailFields = new Set([
+  "id",
+  "oid",
+  "barid",
+  "shiftid",
+  "operationid",
+  "sourcetable",
+  "sourceid",
+  "productid",
+  "actorid",
+  "userid",
+  "uid",
+  "byuser",
+  "dedupekey",
+  "actionkey",
+  "groupday",
+  "historyview",
+  "eventtype",
+]);
+
+function isInternalDetailField(field: string): boolean {
+  return internalDetailFields.has(field.replace(/[^a-z0-9]/gi, "").toLowerCase());
+}
+
+function visibleDetailEntries(value: Record<string, unknown>) {
+  return Object.entries(value).filter(([key]) => !isInternalDetailField(key));
+}
 
 function displayValue(value: unknown): string {
   if (value === null || value === undefined || value === "") return NOT_RECORDED;
@@ -89,7 +118,7 @@ function RecordedValue({ value }: { value: unknown }) {
     );
   }
   if (value !== null && typeof value === "object") {
-    const entries = Object.entries(value as Record<string, unknown>);
+    const entries = visibleDetailEntries(value as Record<string, unknown>);
     if (entries.length === 0) return <>{NOT_RECORDED}</>;
     return (
       <dl className="history-detail-grid history-nested-grid">
@@ -160,6 +189,7 @@ function changeRows(events: HistoryEvent[]): Array<{
     const newValue = historyRecord(event.new_value);
     if (
       event.field &&
+      !isInternalDetailField(event.field) &&
       event.field !== "product" &&
       Object.keys(oldValue).length === 0 &&
       Object.keys(newValue).length === 0
@@ -167,34 +197,38 @@ function changeRows(events: HistoryEvent[]): Array<{
       fields.set(event.field, historyFieldLabel(event.field));
     }
     for (const source of [oldValue, newValue]) {
-      for (const key of Object.keys(source)) fields.set(key, historyFieldLabel(key));
+      for (const key of Object.keys(source)) {
+        if (!isInternalDetailField(key)) fields.set(key, historyFieldLabel(key));
+      }
     }
   }
-  return [...fields.entries()].map(([key, label]) => {
-    let before: unknown;
-    let after: unknown;
-    for (const event of changes) {
-      const oldValue = historyRecord(event.old_value);
-      const newValue = historyRecord(event.new_value);
-      if (key in oldValue) before = oldValue[key];
-      if (key in newValue) after = newValue[key];
-      if (
-        (!event.field || event.field === key) &&
-        Object.keys(oldValue).length === 0 &&
-        (event.old_value === null || typeof event.old_value !== "object")
-      ) {
-        before = event.old_value;
+  return [...fields.entries()]
+    .filter(([key]) => !isInternalDetailField(key))
+    .map(([key, label]) => {
+      let before: unknown;
+      let after: unknown;
+      for (const event of changes) {
+        const oldValue = historyRecord(event.old_value);
+        const newValue = historyRecord(event.new_value);
+        if (key in oldValue) before = oldValue[key];
+        if (key in newValue) after = newValue[key];
+        if (
+          (!event.field || event.field === key) &&
+          Object.keys(oldValue).length === 0 &&
+          (event.old_value === null || typeof event.old_value !== "object")
+        ) {
+          before = event.old_value;
+        }
+        if (
+          (!event.field || event.field === key) &&
+          Object.keys(newValue).length === 0 &&
+          (event.new_value === null || typeof event.new_value !== "object")
+        ) {
+          after = event.new_value;
+        }
       }
-      if (
-        (!event.field || event.field === key) &&
-        Object.keys(newValue).length === 0 &&
-        (event.new_value === null || typeof event.new_value !== "object")
-      ) {
-        after = event.new_value;
-      }
-    }
-    return { key, label, before, after };
-  });
+      return { key, label, before, after };
+    });
 }
 
 function ProductChanges({ events }: { events: HistoryEvent[] }) {
@@ -232,7 +266,7 @@ function ProductChanges({ events }: { events: HistoryEvent[] }) {
       )}
       {snapshots.map((snapshot, index) => (
         <dl className="history-detail-grid" key={index}>
-          {Object.entries(snapshot).map(([key, value]) => (
+          {visibleDetailEntries(snapshot).map(([key, value]) => (
             <ValueRow key={key} label={historyFieldLabel(key)} value={value} />
           ))}
         </dl>
@@ -258,7 +292,7 @@ function ShiftDetails({ event, result }: { event: HistoryEvent; result: HistoryR
           key={detail.shiftId + detail.phase}
         >
           <dl className="history-detail-grid">
-            {Object.entries(historyRecord(detail.details)).map(([key, value]) => (
+            {visibleDetailEntries(historyRecord(detail.details)).map(([key, value]) => (
               <ValueRow key={key} label={historyFieldLabel(key)} value={value} />
             ))}
           </dl>
@@ -300,7 +334,6 @@ export function HistoryDetailContent({
   action?: ReactNode;
 }) {
   const events = historyEvents(event);
-  const data = historyData(event);
   const items = historyItemRows(event).map((item) => historyItemLabel(item, event));
   const quantity = items.length
     ? items.join(", ")
@@ -316,7 +349,7 @@ export function HistoryDetailContent({
       ? NOT_RECORDED
       : `${historyNumberText(deltaNumber)}${quantityLabel ? ` ${quantityLabel}` : ""}`;
   const lateSync = historyLateSync(event);
-  const fields = historyChangedFields(event);
+  const fields = historyChangedFields(event).filter((field) => !isInternalDetailField(field));
   const productRows = events.filter((entry) =>
     ["product_created", "product_updated", "product_deleted"].includes(entry.event_type),
   );
@@ -337,21 +370,8 @@ export function HistoryDetailContent({
         <ValueRow label="Changed fields" value={fields.join(", ") || NOT_RECORDED} />
         <ValueRow label="Person" value={historyActor(event)} />
         <ValueRow label="Role" value={historyRole(event)} />
-        <ValueRow label="Shift ID" value={event.shift_id || NOT_RECORDED} />
         <DetailRow label="Occurred at (Nairobi)">{timeValue(event.occurred_at)}</DetailRow>
         <DetailRow label="Recorded at (Nairobi)">{timeValue(event.created_at)}</DetailRow>
-        <ValueRow
-          label="Operation ID"
-          value={event.operation_id || data["operationId"] || NOT_RECORDED}
-        />
-        <ValueRow
-          label="Source"
-          value={
-            event.source_table
-              ? `${event.source_table} · ${event.source_id || NOT_RECORDED}`
-              : NOT_RECORDED
-          }
-        />
         <ValueRow
           label="Late sync"
           value={lateSync === null ? NOT_RECORDED : lateSync ? "Yes" : "No"}

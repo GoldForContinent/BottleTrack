@@ -76,4 +76,33 @@ describe("History detail", () => {
     expect(within(dialog).getAllByText("1,000").length).toBeGreaterThan(0);
     expect(within(dialog).getByText("Late sync").parentElement).toHaveTextContent("Yes");
   });
+
+  it("hides internal database identifiers in the detail and nested records", () => {
+    const technicalEvent: HistoryEvent = {
+      ...event,
+      shift_id: "shift-a",
+      operation_id: "operation-a",
+      source_id: "34",
+      product_snapshot: {
+        id: "drink-a",
+        bar_id: "bar-a",
+        shift_id: "shift-a",
+        operation_id: "operation-a",
+        name: "Drink",
+        full_price: 120,
+      },
+    };
+    render(
+      <HistoryDetailDialog event={technicalEvent} result={result} open onOpenChange={vi.fn()} />,
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).queryByText("Shift ID")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("Operation ID")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("Source")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/shift-a/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/operation-a/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/bar-a/)).not.toBeInTheDocument();
+    expect(within(dialog).getAllByText("Drink").length).toBeGreaterThan(0);
+    expect(within(dialog).getAllByText("120").length).toBeGreaterThan(0);
+  });
 });

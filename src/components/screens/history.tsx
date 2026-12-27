@@ -342,7 +342,6 @@ export function HistoryView({
                         <strong>{historySentence(event)}</strong>
                         <span>
                           {historyDayLabel(historyEventDay(event))}
-                          {event.shift_id ? ` · Shift ${event.shift_id}` : ""}
                           {historyLateSync(event) === true
                             ? " · Late sync"
                             : historyLateSync(event) === null

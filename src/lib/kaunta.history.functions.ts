@@ -82,6 +82,7 @@ export const exportSimplifiedHistory = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const maxEvents = 10_000;
     const events: HistoryEvent[] = [];
+    const shifts: AuditShift[] = [];
     let total = 0;
     let page = 1;
     while (events.length < maxEvents) {
@@ -94,11 +95,12 @@ export const exportSimplifiedHistory = createServerFn({ method: "POST" })
       );
       total = result.total;
       events.push(...result.events);
+      shifts.push(...result.shifts);
       if (result.events.length === 0 || events.length >= total) break;
       page += 1;
     }
     return {
-      csv: historyEventsToCsv(events),
+      csv: historyEventsToCsv(events, shifts),
       total,
       exported: events.length,
       truncated: events.length < total,

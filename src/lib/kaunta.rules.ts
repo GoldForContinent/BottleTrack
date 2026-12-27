@@ -174,7 +174,17 @@ export function tryPackStockParts(drink: {
 }
 
 function pluralize(label: string, count: number): string {
-  if (count === 1 || !label) return label;
+  if (!label) return label;
+  const lower = label.toLowerCase();
+  if (count === 1) {
+    // Legacy product rows and the form both commonly store plural labels.
+    if (lower.endsWith("ies") && label.length > 3) {
+      return `${label.slice(0, -3)}y`;
+    }
+    if (/(ches|shes|xes|zes|sses|buses)$/i.test(label)) return label.slice(0, -2);
+    if (lower.endsWith("s") && !lower.endsWith("ss")) return label.slice(0, -1);
+    return label;
+  }
   if (/(s|es)$/i.test(label)) return label;
   if (/(box|ch|sh|x|z)$/i.test(label)) return `${label}es`;
   if (/y$/i.test(label)) return `${label.slice(0, -1)}ies`;
@@ -204,7 +214,8 @@ export function formatStockLabel(drink: Tables<"drinks">): string {
     const unit = drink.unit === "kg" ? "kg" : pluralize(drink.unit || "portion", units);
     return `${quantityLabel(units)} ${unit}`;
   }
-  return `${quantityLabel(stockUnits(drink))} ${drink.unit || "units"}`;
+  const units = stockUnits(drink);
+  return `${quantityLabel(units)} ${pluralize(drink.unit || "units", units)}`;
 }
 
 export function productDescription(drink: Tables<"drinks">): string {

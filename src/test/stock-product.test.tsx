@@ -314,6 +314,9 @@ describe("Stock product form", () => {
     fireEvent.click(within(sheet).getByRole("button", { name: /^Bottle/ }));
     const form = sheet.querySelector("form");
     if (!form) throw new Error("Product form was not rendered");
+    fireEvent.change(screen.getByLabelText("Reason for changes"), {
+      target: { value: "Replace the product type" },
+    });
 
     fireEvent.submit(form);
     expect(await within(sheet).findByRole("alert")).toHaveTextContent(

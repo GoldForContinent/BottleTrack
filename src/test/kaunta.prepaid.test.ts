@@ -648,6 +648,7 @@ describe("prepaid subscriptions and payments", () => {
       );
       const offlinePayload = {
         operationId: "pack-offline-save",
+        reason: "Audit test product save",
         category: "pack",
         name: "Offline pack",
         size: 20,
@@ -1016,6 +1017,7 @@ describe("prepaid subscriptions and payments", () => {
     await withDatabase(async (db, now) => {
       const payload = {
         operationId: "food-save",
+        reason: "Audit test food save",
         category: "food",
         name: "Food portions",
         foodMode: "portion",
@@ -1380,6 +1382,7 @@ describe("prepaid subscriptions and payments", () => {
         [
           JSON.stringify({
             operationId: "food-cost-price-only",
+            reason: "Correct the food selling prices",
             id: "food-cost",
             category: "food",
             name: "Costed food",

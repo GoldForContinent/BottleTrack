@@ -40,6 +40,8 @@ export type ProductValues = {
   cups: CupOption[];
   divisible: boolean;
   updateStock: boolean;
+  /** Required for an existing product so the audit trail explains the edit. */
+  reason: string;
 };
 
 const typeChoices: { id: ProductCategory; label: string; note: string; later?: boolean }[] = [
@@ -113,6 +115,7 @@ export function ProductForm({
   );
   const [foodTotalCost, setFoodTotalCost] = useState("");
   const [name, setName] = useState(drink?.name ?? "");
+  const [reason, setReason] = useState("");
   const [divisible, setDivisible] = useState(drink ? drink.divisible === 1 : true);
   const [size, setSize] = useState(drink ? String(drink.size) : "750");
   const [fullPrice, setFullPrice] = useState(drink ? String(drink.full_price) : "");
@@ -260,6 +263,10 @@ export function ProductForm({
       onError(
         "Confirm that you have counted the replacement stock before changing this product's type.",
       );
+      return false;
+    }
+    if (drink && !reason.trim()) {
+      onError("Enter a reason for this product change.");
       return false;
     }
     if (type === "pack" && !sellSingle && !sellPack) {
@@ -412,6 +419,7 @@ export function ProductForm({
       cups: type === "keg" || isFood ? cups : [],
       divisible: type === "bottle" ? divisible : false,
       updateStock,
+      reason: reason.trim(),
     });
   }
 
@@ -431,6 +439,20 @@ export function ProductForm({
           maxLength={60}
         />
       </Field>
+
+      {drink && (
+        <Field label="Reason for changes">
+          <Input
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            aria-label="Reason for changes"
+            required
+            maxLength={300}
+            placeholder="For example, corrected the selling price"
+          />
+          <span className="field-help">Saved with the audit entry for this edit.</span>
+        </Field>
+      )}
 
       <div className="form-field product-type-field">
         <label>Product type</label>

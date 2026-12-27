@@ -193,6 +193,20 @@ describe("Portion options", () => {
     expect(portionPour(pack, "unit", 1)).toBe(20);
   });
 
+  it("singularizes legacy plural unit labels for one item", () => {
+    expect(formatStockLabel(drink({ stock_ml: 750 }))).toBe("1 bottle");
+    expect(formatStockLabel(drink({ stock_ml: 1500 }))).toBe("2 bottles");
+    const pack = drink({
+      goods: 1,
+      product_type: "pack",
+      size: 20,
+      stock_ml: 21,
+      unit: "packs",
+      sub_unit: "pieces",
+    });
+    expect(formatStockLabel(pack)).toBe("1 pack + 1 piece");
+  });
+
   it("rejects invalid pack sizes instead of inventing a conversion", () => {
     expect(() => packEquivalent(1, 0, 0)).toThrow("positive whole number");
     const invalid = drink({ goods: 1, product_type: "pack", size: 0 });

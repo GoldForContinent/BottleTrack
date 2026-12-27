@@ -84,6 +84,7 @@ export function StockView({
   const [wasteTarget, setWasteTarget] = useState<Drink | null>(null);
   const [countOpen, setCountOpen] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<Drink | null>(null);
+  const [removeReason, setRemoveReason] = useState("");
   const [selectedId, setSelectedId] = useState(data.drinks[0]?.id ?? "");
   const [barrelDrinkId, setBarrelDrinkId] = useState(
     data.drinks.find((drink) => drink.keg === 1)?.id ?? "",
@@ -482,6 +483,10 @@ export function StockView({
 
   async function submitRemove() {
     if (!removeTarget) return;
+    if (!removeReason.trim()) {
+      setMessage("Enter a reason for removing this product.", "error");
+      return;
+    }
     setBusy(true);
     try {
       const execution = await runOffline(
@@ -489,6 +494,7 @@ export function StockView({
         "product_remove",
         {
           id: removeTarget.id,
+          reason: removeReason.trim(),
           operationId: crypto.randomUUID(),
           occurredAt: Date.now(),
           ...(currentShift ? { shiftId: currentShift.id } : {}),
@@ -496,6 +502,7 @@ export function StockView({
         removeDrinkFn,
       );
       setRemoveTarget(null);
+      setRemoveReason("");
       setMessage(
         offlineResultMessage(execution, `${removeTarget.name} removed from the stock list.`),
       );
@@ -708,7 +715,10 @@ export function StockView({
                           <DropdownMenuSeparator />
                           <DropdownMenuItem
                             className="text-destructive"
-                            onClick={() => setRemoveTarget(drink)}
+                            onClick={() => {
+                              setRemoveReason("");
+                              setRemoveTarget(drink);
+                            }}
                           >
                             <Trash2 size={15} />
                             Remove product
@@ -1154,7 +1164,15 @@ export function StockView({
         </SheetContent>
       </Sheet>
 
-      <Dialog open={removeTarget !== null} onOpenChange={(open) => !open && setRemoveTarget(null)}>
+      <Dialog
+        open={removeTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setRemoveTarget(null);
+            setRemoveReason("");
+          }
+        }}
+      >
         <DialogContent className="max-w-sm">
           <DialogHeader>
             <DialogTitle>Remove {removeTarget?.name}?</DialogTitle>
@@ -1162,6 +1180,16 @@ export function StockView({
           <p className="supporting-copy">
             It disappears from the Counter and this stock list. Past sales stay in History.
           </p>
+          <Field label="Reason for removal">
+            <Input
+              value={removeReason}
+              onChange={(event) => setRemoveReason(event.target.value)}
+              aria-label="Reason for removal"
+              required
+              maxLength={300}
+              placeholder="For example, duplicate product"
+            />
+          </Field>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setRemoveTarget(null)}>
               Cancel

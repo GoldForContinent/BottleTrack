@@ -13,6 +13,7 @@ import { getSalesReport, returnSale } from "@/lib/kaunta.functions";
 import { formatKes, salePortionLabel } from "@/lib/kaunta.rules";
 import { type Dashboard, type Drink, type Sale, EmptyNote } from "./shared";
 import { runOffline, offlineResultMessage } from "@/lib/kaunta.offline.execution";
+import { AuditHistoryPanel } from "./audit-history";
 
 export type ChangeRow = Dashboard["changes"][number];
 
@@ -200,7 +201,7 @@ export function HistoryView({
   const [message, setMessage] = useState("");
   const [busyId, setBusyId] = useState<number | null>(null);
   const [activityFilter, setActivityFilter] = useState("all");
-  const [view, setView] = useState<"sales" | "activity">("sales");
+  const [view, setView] = useState<"sales" | "activity" | "audit">("sales");
   const [returnTarget, setReturnTarget] = useState<Sale | null>(null);
 
   const base = serverToday ?? data.recentSales;
@@ -343,6 +344,15 @@ export function HistoryView({
           >
             Activity
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === "audit"}
+            className={`counter-tab${view === "audit" ? " active" : ""}`}
+            onClick={() => setView("audit")}
+          >
+            Audit
+          </button>
         </div>
         {view === "sales" && (
           <div className="button-row">
@@ -451,7 +461,7 @@ export function HistoryView({
             </div>
           ))
         )
-      ) : (
+      ) : view === "activity" ? (
         <>
           <div className="button-row mb-3">
             {activityChips.map(([id, label]) => (
@@ -492,6 +502,8 @@ export function HistoryView({
             </div>
           )}
         </>
+      ) : (
+        <AuditHistoryPanel data={data} />
       )}
 
       <Dialog

@@ -23,7 +23,7 @@ const migrationFiles = [
     .sort()
     .map((file) => `drizzle/migrations/${file}`),
   ...readdirSync(`${ROOT}sql-migrations`)
-    .filter((file) => /^\d{3}_.*\.sql$/.test(file))
+    .filter((file) => /^\d{3}_.*\.sql$/.test(file) && file !== "028_simplified_history.sql")
     .sort()
     .map((file) => `sql-migrations/${file}`),
 ];
@@ -792,6 +792,302 @@ describe("audit trail acceptance", () => {
         occurred_at: t + 4_000,
         operation_id: "offline-new-day",
       });
+    });
+  }, 30_000);
+});
+
+describe("simplified history migration", () => {
+  it("consolidates multi-field edits and captures money balances", async () => {
+    await withDatabase(async (db) => {
+      await db.exec(readFileSync(`${ROOT}sql-migrations/028_simplified_history.sql`, "utf8"));
+      await saveProduct(
+        db,
+        productPayload({
+          fullPrice: 120,
+          initialStock: 12,
+          updateStock: true,
+          operationId: "multi-edit",
+          reason: "Correct stock and price",
+        }),
+      );
+      await db.query("UPDATE public.shifts SET open_at = $1 WHERE id = 'shift-a'", [
+        Date.now() - 10_000,
+      ]);
+      await db.query("UPDATE public.bar_money_cutover SET cutover_at = $1 WHERE bar_id = 'bar-a'", [
+        Date.now() - 100_000,
+      ]);
+      await rpc(
+        db,
+        STAFF,
+        `SELECT public.record_money('Staff lunch', 'cash', 200, NULL, 'Lunch', $1, $2, 'shift-a', 'lunch-op') AS result`,
+        [Date.now() - 1_000, Date.now()],
+      );
+      const result = await rpc(db, OWNER, "SELECT public.get_history(NULL,'all',1,100) AS result");
+      const events = result["events"] as Array<Record<string, unknown>>;
+      const edit = events.find((event) => event["action_key"] === "op:multi-edit");
+      expect(edit).toBeDefined();
+      expect((edit?.["related_events"] as unknown[]).length).toBeGreaterThan(1);
+      const lunch = events.find((event) => event["action_key"] === "op:lunch-op");
+      expect(lunch).toBeDefined();
+      expect(JSON.stringify(lunch)).toContain('"before":1000');
+      expect(JSON.stringify(lunch)).toContain('"after":800');
+    });
+  }, 30_000);
+
+  it("captures shift snapshots and cascades offline shift IDs", async () => {
+    await withDatabase(async (db) => {
+      await db.exec(readFileSync(`${ROOT}sql-migrations/028_simplified_history.sql`, "utf8"));
+      await db.query(
+        `INSERT INTO public.shifts(
+          id, bar_id, user_id, user_name, open_at, open_cash, open_mpesa, open_debt
+        ) VALUES ('snapshot-shift', 'bar-a', $1, 'Staff', $2, 100, 0, 0)`,
+        [STAFF, NOW],
+      );
+      const clientId = "10000000-0000-4000-8000-000000000002";
+      await db.query("UPDATE public.shifts SET id = $1 WHERE id = 'snapshot-shift'", [clientId]);
+      await db.query(
+        `UPDATE public.shifts SET close_at = $1, close_cash = 90, close_mpesa = 0,
+          close_deni = 0, close_counts = '{"expected_cash":100,"expected_mpesa":0,"expected_debt":0,"variance_note":"short"}'::jsonb
+         WHERE id = $2`,
+        [NOW + 1_000, clientId],
+      );
+      const snapshots = await db.query<Record<string, unknown>>(
+        "SELECT shift_id, phase, count(*) FROM public.history_shift_snapshots GROUP BY shift_id, phase ORDER BY phase",
+      );
+      expect(snapshots.rows.map((row) => ({ ...row, count: Number(row["count"]) }))).toEqual([
+        { shift_id: clientId, phase: "close", count: 3 },
+        { shift_id: clientId, phase: "open", count: 3 },
+      ]);
+      const details = await db.query(
+        "SELECT phase, details FROM public.history_shift_details WHERE shift_id = $1 ORDER BY phase",
+        [clientId],
+      );
+      expect(details.rows).toHaveLength(2);
+      expect(JSON.stringify(details.rows)).toContain("previousClose");
+    });
+  }, 30_000);
+  it("uses Nairobi shift days for post-midnight sales and normalizes legacy shifts", async () => {
+    await withDatabase(async (db) => {
+      await db.exec(readFileSync(`${ROOT}sql-migrations/028_simplified_history.sql`, "utf8"));
+      const open = Date.parse("2026-12-27T22:30:00+03:00");
+      const afterMidnight = Date.parse("2026-12-28T00:15:00+03:00");
+      await db.query("UPDATE public.shifts SET open_at = $1 WHERE id = 'shift-a'", [open]);
+      await db.query("UPDATE public.bar_money_cutover SET cutover_at = $1 WHERE bar_id = 'bar-a'", [
+        open - 1_000,
+      ]);
+      const sale = await rpc(
+        db,
+        OWNER,
+        `SELECT public.record_sale_timed('drink-a', 'full', 1, 'cash', '', '', 'post-midnight-op', '', $1, $2, 'shift-a') AS result`,
+        [afterMidnight, afterMidnight + 1_000],
+      );
+      const saleId = String(sale["sale_id"]);
+      const startDay = await rpc(
+        db,
+        OWNER,
+        "SELECT public.get_history('2026-12-27','all',1,100) AS result",
+      );
+      const startEvents = startDay["events"] as Array<Record<string, unknown>>;
+      const saleEvent = startEvents.find(
+        (event) => event["event_type"] === "sale" && String(event["source_id"]) === saleId,
+      );
+      expect(saleEvent?.["group_day"]).toBe("2026-12-27");
+      const nextDay = await rpc(
+        db,
+        OWNER,
+        "SELECT public.get_history('2026-12-28','all',1,100) AS result",
+      );
+      expect(
+        (nextDay["events"] as Array<Record<string, unknown>>).some(
+          (event) => String(event["source_id"]) === saleId,
+        ),
+      ).toBe(false);
+      const sales = await rpc(
+        db,
+        OWNER,
+        "SELECT public.get_history('2026-12-27','sales',1,100) AS result",
+      );
+      const activity = await rpc(
+        db,
+        OWNER,
+        "SELECT public.get_history('2026-12-27','activity',1,100) AS result",
+      );
+      expect(
+        (sales["events"] as Array<Record<string, unknown>>).some(
+          (event) => String(event["source_id"]) === saleId,
+        ),
+      ).toBe(true);
+      expect(
+        (activity["events"] as Array<Record<string, unknown>>).some(
+          (event) => String(event["source_id"]) === saleId,
+        ),
+      ).toBe(false);
+
+      // Simulate a row written before the audit fallback trigger. The new feed
+      // must still expose its recorded shift action rather than dropping it.
+      await db.query(
+        `INSERT INTO public.shifts(id, bar_id, user_id, user_name, open_at)
+         VALUES ('legacy-shift', 'bar-a', $1, 'Staff', $2)`,
+        [STAFF, open],
+      );
+      await db.exec("ALTER TABLE public.changes DISABLE TRIGGER changes_audit_fallback");
+      await db.query(
+        `INSERT INTO public.changes(bar_id, type, payload, uid, uname, created_at)
+         VALUES ('bar-a', 'set_shift', '{"action":"close","id":"legacy-shift"}'::jsonb,
+           $1, 'Staff', $2)`,
+        [STAFF, afterMidnight + 2_000],
+      );
+      await db.exec("ALTER TABLE public.changes ENABLE TRIGGER changes_audit_fallback");
+      const legacy = await rpc(
+        db,
+        OWNER,
+        "SELECT public.get_history('2026-12-27','activity',1,100) AS result",
+      );
+      expect(
+        (legacy["events"] as Array<Record<string, unknown>>).some(
+          (event) => event["event_type"] === "shift_closed" && event["source_table"] === "changes",
+        ),
+      ).toBe(true);
+    });
+  }, 30_000);
+  it("protects staff shift and money details while capturing exact cutover balances", async () => {
+    await withDatabase(async (db) => {
+      await db.exec(readFileSync(`${ROOT}sql-migrations/028_simplified_history.sql`, "utf8"));
+      const current = Date.now();
+      const open = current - 200_000;
+      const cutover = current - 100_000;
+      await db.query("UPDATE public.bar_money_cutover SET cutover_at = $1 WHERE bar_id = 'bar-a'", [
+        cutover,
+      ]);
+      await db.query(
+        `INSERT INTO public.shifts(
+          id, bar_id, user_id, user_name, open_at, open_cash, open_mpesa, open_debt
+        ) VALUES ('privacy-shift', 'bar-a', $1, 'Staff', $2, 100, 0, 0)`,
+        [STAFF, open],
+      );
+      // This row represents history written before the ledger RPC existed.
+      // The production RPC rejects new pre-cutover entries, so seed it directly.
+      await db.query(
+        `INSERT INTO public.money_entries(
+          bar_id, account, amount, category, note, user_id, user_name, shift_id,
+          occurred_at, synced_at, source_type, source_id, operation_id
+        ) VALUES ('bar-a', 'cash', -200, 'Staff lunch', 'Lunch', $1, 'Staff',
+          'privacy-shift', $2, $3, 'money', 'pre-cutover', 'pre-cutover')`,
+        [STAFF, current - 150_000, current - 149_000],
+      );
+      await rpc(
+        db,
+        STAFF,
+        `SELECT public.record_money('Staff lunch', 'cash', 200, NULL, 'Lunch', $1, $2, 'privacy-shift', 'post-cutover') AS result`,
+        [current - 50_000, current - 49_000],
+      );
+      await db.query(
+        `INSERT INTO public.shift_count_revisions(
+          shift_id, bar_id, revision, expected_cash, expected_mpesa, expected_debt,
+          counted_cash, counted_mpesa, counted_debt, variance_cash, variance_mpesa, variance_debt,
+          reason, user_id, user_name, occurred_at, operation_id
+        ) VALUES ('privacy-shift','bar-a',1,100,0,0,90,0,0,-10,0,0,'Count',$1,'Staff',$2,'privacy-count')`,
+        [STAFF, current - 10_000],
+      );
+      await db.query(
+        `UPDATE public.shifts SET count_revision = 1, close_at = $1,
+          close_cash = 90, close_mpesa = 0, close_deni = 0,
+          close_counts = '{"expected_cash":100,"variance_cash":-10,"variance_note":"short","cash":90}'::jsonb
+         WHERE id = 'privacy-shift'`,
+        [current - 5_000],
+      );
+      const staff = await rpc(db, STAFF, "SELECT public.get_history(NULL,'all',1,100) AS result");
+      const staffJson = JSON.stringify(staff);
+      expect(staffJson).not.toContain("expected_cash");
+      expect(staffJson).not.toContain("variance_cash");
+      expect(staffJson).not.toContain('"difference"');
+      expect(staffJson).not.toContain('"previousClose"');
+      expect(staffJson).not.toContain('"balances"');
+      const owner = await rpc(db, OWNER, "SELECT public.get_history(NULL,'all',1,100) AS result");
+      const ownerJson = JSON.stringify(owner);
+      expect(ownerJson).toContain("expected_cash");
+      expect(ownerJson).toContain('"difference"');
+      expect(ownerJson).toContain('"balances"');
+      const post = (owner["events"] as Array<Record<string, unknown>>).find((event) =>
+        JSON.stringify(event).includes("post-cutover"),
+      );
+      expect(JSON.stringify(post)).toContain('"before":1000');
+      expect(JSON.stringify(post)).toContain('"after":800');
+      const all = await rpc(db, OWNER, "SELECT public.get_history(NULL,'all',1,0) AS result");
+      expect((all["events"] as unknown[]).length).toBe((owner["events"] as unknown[]).length);
+    });
+  }, 30_000);
+  it("captures customer debt balances at each write", async () => {
+    await withDatabase(async (db) => {
+      await db.exec(readFileSync(`${ROOT}sql-migrations/028_simplified_history.sql`, "utf8"));
+      const current = Date.now();
+      await db.query("UPDATE public.shifts SET open_at = $1 WHERE id = 'shift-a'", [
+        current - 10_000,
+      ]);
+      await db.query("UPDATE public.bar_money_cutover SET cutover_at = $1 WHERE bar_id = 'bar-a'", [
+        current - 100_000,
+      ]);
+      await rpc(
+        db,
+        OWNER,
+        `SELECT public.adjust_customer_debt_timed('Amina', 500, 'add', 'cash', 'debt-add', $1, $2, 'shift-a') AS result`,
+        [current - 8_000, current - 7_000],
+      );
+      await rpc(
+        db,
+        OWNER,
+        `SELECT public.adjust_customer_debt_timed('Amina', 200, 'payment', 'cash', 'debt-payment', $1, $2, 'shift-a') AS result`,
+        [current - 6_000, current - 5_000],
+      );
+      const credit = await rpc(
+        db,
+        OWNER,
+        `SELECT public.record_sale_timed('drink-a', 'full', 1, 'deni', 'Amina', '', 'credit-sale', '', $1, $2, 'shift-a') AS result`,
+        [current - 4_000, current - 3_000],
+      );
+      await rpc(
+        db,
+        OWNER,
+        `SELECT public.record_return_timed($1, 'Returned credit sale', '', 'credit-return', $2, $3, 'shift-a') AS result`,
+        [credit["sale_id"], current - 2_000, current - 1_000],
+      );
+      await rpc(
+        db,
+        OWNER,
+        "SELECT public.write_off_customer_debt('Amina', 50, 'Goodwill') AS result",
+      );
+      const entries = await db.query<Record<string, unknown>>(
+        `SELECT kind, amount, history_details FROM public.debt_entries
+         WHERE bar_id = 'bar-a' AND customer_name = 'Amina' ORDER BY id`,
+      );
+      const details = entries.rows.map((row) => row["history_details"] as Record<string, unknown>);
+      expect(details).toHaveLength(5);
+      expect(details.map((detail) => [detail["balanceBefore"], detail["balanceAfter"]])).toEqual([
+        [0, 500],
+        [500, 300],
+        [300, 400],
+        [400, 300],
+        [300, 250],
+      ]);
+      const history = await rpc(db, OWNER, "SELECT public.get_history(NULL,'all',1,100) AS result");
+      expect(JSON.stringify(history)).toContain("balanceBefore");
+      expect(JSON.stringify(history)).toContain("balanceAfter");
+      const sales = await rpc(db, OWNER, "SELECT public.get_history(NULL,'sales',1,100) AS result");
+      const activity = await rpc(
+        db,
+        OWNER,
+        "SELECT public.get_history(NULL,'activity',1,100) AS result",
+      );
+      const salesKeys = (sales["events"] as Array<Record<string, unknown>>).map(
+        (event) => event["action_key"],
+      );
+      const activityKeys = (activity["events"] as Array<Record<string, unknown>>).map(
+        (event) => event["action_key"],
+      );
+      expect(salesKeys).not.toContain("op:debt-add");
+      expect(salesKeys).not.toContain("op:debt-payment");
+      expect(activityKeys).toContain("op:debt-add");
+      expect(activityKeys).toContain("op:debt-payment");
     });
   }, 30_000);
 });

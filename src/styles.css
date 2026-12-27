@@ -1491,6 +1491,16 @@
     letter-spacing: 0.05em;
     text-transform: uppercase;
   }
+  /* Pack and goods labels can contain several prices and piece counts. Give
+     their columns flexible widths instead of allowing text to overflow. */
+  .stock-row-pack {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.2fr) auto;
+  }
+  .stock-row-pack .stock-name,
+  .stock-row-pack .stock-price,
+  .stock-row-pack .stock-qty {
+    min-width: 0;
+  }
   .stock-name strong {
     display: block;
     font-size: 14px;
@@ -1501,12 +1511,22 @@
     color: var(--muted-foreground);
     font-size: 12px;
   }
+  .stock-row-pack .stock-name strong,
+  .stock-row-pack .stock-name span,
+  .stock-row-pack .stock-price,
+  .stock-row-pack .stock-qty strong,
+  .stock-row-pack .stock-qty span {
+    overflow-wrap: anywhere;
+  }
   .stock-price {
     text-align: right;
     white-space: nowrap;
     font-size: 14px;
     font-weight: 700;
     font-variant-numeric: tabular-nums;
+  }
+  .stock-row-pack .stock-price {
+    white-space: normal;
   }
   .stock-name span.stock-price-inline {
     display: none;
@@ -1521,6 +1541,9 @@
     display: block;
     font-size: 15px;
     font-variant-numeric: tabular-nums;
+  }
+  .stock-row-pack .stock-qty strong {
+    line-height: 1.3;
   }
   .stock-qty span {
     display: block;
@@ -1601,6 +1624,27 @@
       display: flex;
       align-items: center;
       gap: 10px;
+    }
+    /* Long pack and goods labels get their own line on phones. This keeps
+       the product name readable and prevents the actions from being squeezed. */
+    .stock-row-pack {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .stock-row-pack .stock-name span.stock-price-inline {
+      display: block;
+    }
+    .stock-row-pack .stock-side {
+      grid-column: 1 / -1;
+      justify-content: space-between;
+      min-width: 0;
+    }
+    .stock-row-pack .stock-qty {
+      flex: 1 1 auto;
+      min-width: 0;
+      text-align: left;
+    }
+    .stock-row-pack .stock-row-actions {
+      flex: none;
     }
   }
   /* Debts: the whole row is a button — tap opens the balance sheet. */

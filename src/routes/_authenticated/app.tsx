@@ -61,7 +61,13 @@ import {
   setShift,
   shiftExpected,
 } from "@/lib/kaunta.functions";
-import { formatKes, formatTrialRemaining, getSubscriptionAccess } from "@/lib/kaunta.rules";
+import {
+  formatKes,
+  formatTrialRemaining,
+  getSubscriptionAccess,
+  isWeightAtSale,
+  roundLineTotal,
+} from "@/lib/kaunta.rules";
 import {
   appendOperation,
   discardOperation,
@@ -452,11 +458,35 @@ function AppPage() {
     }
   }
 
+  function roundWeightError(): string | null {
+    const invalid = round.find((line) => {
+      const drink = data.drinks.find((item) => item.id === line.drinkId);
+      if (!drink || !isWeightAtSale(drink, line.size)) return false;
+      return (
+        line.quantity !== 1 ||
+        typeof line.weightKg !== "number" ||
+        !Number.isFinite(line.weightKg) ||
+        line.weightKg <= 0 ||
+        line.weightKg > 100000 ||
+        line.weightKg !== Math.round(line.weightKg * 1000) / 1000 ||
+        roundLineTotal(line) <= 0
+      );
+    });
+    return invalid
+      ? "Enter a valid weight for every weighed food line with a total of at least KES 1 before charging."
+      : null;
+  }
+
   // Pre-charge confirmation: show the round's lines, totals and payment
   // method before anything is recorded — a mis-tapped tender is otherwise
   // only fixable by returning the sale afterwards.
   function openChargeConfirm() {
     if (round.length === 0) return;
+    const weightError = roundWeightError();
+    if (weightError) {
+      setNotice(weightError);
+      return;
+    }
     if (payment === "deni" && !customer.trim()) {
       setNotice("Enter the customer name before charging to debt.");
       return;
@@ -466,6 +496,11 @@ function AppPage() {
 
   async function chargeRound() {
     if (round.length === 0) return;
+    const weightError = roundWeightError();
+    if (weightError) {
+      setNotice(weightError);
+      return;
+    }
     if (!currentShift) {
       setNotice("Start a shift first — use the Start shift button at the top.");
       return;
@@ -483,6 +518,7 @@ function AppPage() {
       drinkId: item.drinkId,
       size: item.size,
       quantity: item.quantity,
+      ...(item.weightKg === undefined ? {} : { weightKg: item.weightKg }),
       payment,
       customer: customer.trim(),
       phone: debtPhone.trim(),
@@ -638,7 +674,7 @@ function AppPage() {
     0,
   );
   const debtOutstanding = data.debts.reduce((sum, debt) => sum + debt.amount, 0);
-  const roundTotal = round.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
+  const roundTotal = round.reduce((sum, line) => sum + roundLineTotal(line), 0);
   const navTo = (tab: Tab) => setActiveTab(tab);
 
   // Expected-vs-counted hint under each close-shift field. Null expected
@@ -1295,11 +1331,13 @@ function AppPage() {
                     <div className="data-row-main">
                       <strong>{line.label}</strong>
                       <span>
-                        {line.quantity} × {formatKes(line.unitPrice)}
+                        {line.weightKg === undefined
+                          ? `${line.quantity} × ${formatKes(line.unitPrice)}`
+                          : `${line.weightKg} kg at ${formatKes(line.unitPrice)}/kg`}
                       </span>
                     </div>
                     <div className="data-row-side">
-                      <strong>{formatKes(line.unitPrice * line.quantity)}</strong>
+                      <strong>{formatKes(roundLineTotal(line))}</strong>
                     </div>
                   </div>
                 ))}

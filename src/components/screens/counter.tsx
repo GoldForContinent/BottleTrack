@@ -27,7 +27,16 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { recordOwnerCashTake } from "@/lib/kaunta.functions";
-import { formatKes, formatStockLabel, portionOptions, portionPour } from "@/lib/kaunta.rules";
+import {
+  formatKes,
+  formatStockLabel,
+  isWeightAtSale,
+  portionOptions,
+  portionPour,
+  productCategory,
+  roundLinePour,
+  roundLineTotal,
+} from "@/lib/kaunta.rules";
 import { MoneySheet } from "./money";
 import {
   type Dashboard,
@@ -45,6 +54,7 @@ const catalogTabs = [
   { id: "bottles", label: "Bottles" },
   { id: "kegs", label: "Kegs" },
   { id: "goods", label: "Pack items" },
+  { id: "food", label: "Food" },
 ] as const;
 
 type CatalogTab = (typeof catalogTabs)[number]["id"];
@@ -102,6 +112,12 @@ export function CounterView({
   const [tab, setTab] = useState<CatalogTab>("popular");
   // Multi-portion products open a big-button picker instead of adding blind.
   const [pickerDrink, setPickerDrink] = useState<Drink | null>(null);
+  const [weightSale, setWeightSale] = useState<{
+    drink: Drink;
+    option: { value: string; label: string; price: number; customWeight?: boolean };
+  } | null>(null);
+  const [weightValue, setWeightValue] = useState("");
+  const [weightError, setWeightError] = useState("");
   // Phone / narrow-tablet: the round lives in a bottom sheet behind a
   // sticky items+total bar. On wide desktops the panel is always inline.
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -147,37 +163,52 @@ export function CounterView({
     if (tab === "popular") return favorites;
     if (tab === "all") return data.drinks;
     if (tab === "kegs") return data.drinks.filter((drink) => drink.keg === 1);
-    if (tab === "goods") return data.drinks.filter((drink) => drink.goods === 1);
+    if (tab === "goods") return data.drinks.filter((drink) => productCategory(drink) === "pack");
+    if (tab === "food") return data.drinks.filter((drink) => productCategory(drink) === "food");
     return data.drinks.filter((drink) => drink.keg !== 1 && drink.goods !== 1);
   })();
 
   const debtCustomers = data.debts.filter((debt) => debt.amount > 0);
-  const total = round.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
+  const total = round.reduce((sum, line) => sum + roundLineTotal(line), 0);
   const roundItems = round.reduce((sum, line) => sum + line.quantity, 0);
 
   function stockLabel(drink: Drink): string {
     return formatStockLabel(drink);
   }
 
+  function stockTolerance(drink: Drink): number {
+    return productCategory(drink) === "food" ? 0.000001 : 0.5;
+  }
+
   function roundPour(drink: Drink, lines: RoundLine[]): number {
     return lines.reduce(
-      (sum, line) =>
-        line.drinkId === drink.id ? sum + portionPour(drink, line.size, line.quantity) : sum,
+      (sum, line) => (line.drinkId === drink.id ? sum + roundLinePour(drink, line) : sum),
       0,
     );
   }
 
-  function canSetLine(line: RoundLine, size: string, quantity: number): boolean {
+  function canSetLine(
+    line: RoundLine,
+    size: string,
+    quantity: number,
+    weightKg: number | undefined = line.weightKg,
+  ): boolean {
     const drink = data.drinks.find((item) => item.id === line.drinkId);
     if (!drink) return true;
-    if (portionPour(drink, size, quantity) <= 0) return false;
-    const next = round.map((item) =>
-      item.operationId === line.operationId ? { ...item, size, quantity } : item,
-    );
-    return roundPour(drink, next) <= drink.stock_ml + 0.5;
+    const candidate: RoundLine = {
+      ...line,
+      size,
+      quantity,
+      weightKg: size === line.size ? weightKg : undefined,
+    };
+    if (roundLinePour(drink, candidate) <= 0) return false;
+    const next = round.map((item) => (item.operationId === line.operationId ? candidate : item));
+    return roundPour(drink, next) <= drink.stock_ml + stockTolerance(drink);
   }
 
   function updateLineQuantity(line: RoundLine, quantity: number) {
+    const drink = data.drinks.find((item) => item.id === line.drinkId);
+    if (drink && isWeightAtSale(drink, line.size)) return;
     if (quantity < 1) {
       const next = round.filter((item) => item.operationId !== line.operationId);
       setRound(next);
@@ -197,27 +228,31 @@ export function CounterView({
     const options = portionOptions(drink);
     const standard = options[0];
     if (!standard) return null;
+    if (standard.customWeight) return null;
     const anyPortionFits = options.some((option) => {
+      if (option.customWeight) return drink.stock_ml > 0;
       const pour = portionPour(drink, option.value, 1);
-      return pour > 0 && drink.stock_ml + 0.5 >= pour;
+      return pour > 0 && drink.stock_ml + stockTolerance(drink) >= pour;
     });
     if (!anyPortionFits) return "out";
     const pour = portionPour(drink, standard.value, 1);
     // Low = one sale still fits, two don't.
-    if (pour > 0 && drink.stock_ml + 0.5 < pour * 2) return "low";
+    if (pour > 0 && drink.stock_ml + stockTolerance(drink) < pour * 2) return "low";
     return null;
   }
 
   function addLine(
     drink: Drink,
-    option: { value: string; label: string; price: number },
+    option: { value: string; label: string; price: number; customWeight?: boolean },
     amount: number,
+    weightKg?: number,
   ) {
     setRoundId(roundId || crypto.randomUUID());
     setRound((current) => {
-      const existing = current.find(
-        (line) => line.drinkId === drink.id && line.size === option.value,
-      );
+      const existing =
+        weightKg === undefined
+          ? current.find((line) => line.drinkId === drink.id && line.size === option.value)
+          : undefined;
       if (existing) {
         return current.map((line) =>
           line.operationId === existing.operationId
@@ -234,20 +269,66 @@ export function CounterView({
           quantity: amount,
           unitPrice: option.price,
           label: `${drink.name} · ${option.label}`,
+          ...(weightKg === undefined ? {} : { weightKg }),
         },
       ];
     });
+  }
+
+  function openWeightSale(
+    drink: Drink,
+    option: { value: string; label: string; price: number; customWeight?: boolean },
+  ) {
+    setWeightSale({ drink, option });
+    setWeightValue("");
+    setWeightError("");
+    setPickerDrink(null);
+  }
+
+  function addWeighedLine() {
+    if (!weightSale) return;
+    const weight = Number(weightValue);
+    if (
+      weightValue.trim() === "" ||
+      !Number.isFinite(weight) ||
+      weight <= 0 ||
+      weight > 100000 ||
+      weight !== Math.round(weight * 1000) / 1000
+    ) {
+      setWeightError("Enter a weight greater than zero with up to 0.001 kg precision.");
+      return;
+    }
+    const { drink, option } = weightSale;
+    const pour = Math.round(weight * 1000) / 1000;
+    if (roundLineTotal({ unitPrice: option.price, quantity: 1, weightKg: pour }) <= 0) {
+      setWeightError("The weighed sale total must be at least KES 1.");
+      return;
+    }
+    if (roundPour(drink, round) + pour > drink.stock_ml + stockTolerance(drink)) {
+      setWeightError(`Not enough ${drink.unit || "kg"} stock for this sale.`);
+      return;
+    }
+    addLine(drink, option, 1, pour);
+    setWeightSale(null);
+    setWeightValue("");
+    setWeightError("");
   }
 
   // Backstop guard mirroring record_sale's "Not enough stock" — the tile
   // and picker already disable what the shelf can't cover.
   function safeAdd(
     drink: Drink,
-    option: { value: string; label: string; price: number },
+    option: { value: string; label: string; price: number; customWeight?: boolean },
     amount: number,
   ) {
+    if (option.customWeight) {
+      openWeightSale(drink, option);
+      return;
+    }
     const pour = portionPour(drink, option.value, amount);
-    if (pour <= 0 || drink.stock_ml + 0.5 < roundPour(drink, round) + pour) return;
+    if (pour <= 0 || drink.stock_ml + stockTolerance(drink) < roundPour(drink, round) + pour) {
+      return;
+    }
     addLine(drink, option, amount);
   }
 
@@ -255,6 +336,10 @@ export function CounterView({
     const options = portionOptions(drink);
     const standard = options[0];
     if (!standard) return;
+    if (standard.customWeight) {
+      openWeightSale(drink, standard);
+      return;
+    }
     if (options.length === 1) {
       safeAdd(drink, standard, 1);
       return;
@@ -274,6 +359,7 @@ export function CounterView({
               size: option.value,
               unitPrice: option.price,
               label: `${drink.name} · ${option.label}`,
+              weightKg: undefined,
             }
           : item,
       ),
@@ -409,9 +495,7 @@ export function CounterView({
             return (
               <div className="round-item" key={line.operationId}>
                 <strong className="round-item-title">{line.label}</strong>
-                <strong className="round-line-total">
-                  {formatKes(line.unitPrice * line.quantity)}
-                </strong>
+                <strong className="round-line-total">{formatKes(roundLineTotal(line))}</strong>
                 <Select value={line.size} onValueChange={(value) => changeLinePortion(line, value)}>
                   <SelectTrigger
                     className="round-portion-trigger"
@@ -421,42 +505,52 @@ export function CounterView({
                   </SelectTrigger>
                   <SelectContent>
                     {lineOptions.map((option) => (
-                      <SelectItem key={option.value} value={option.value}>
+                      <SelectItem
+                        key={option.value}
+                        value={option.value}
+                        disabled={option.customWeight === true && line.size !== option.value}
+                      >
                         {option.label} · {formatKes(option.price)}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
                 <div className="round-line-tools">
-                  <div className="quantity-stepper" aria-label={`Quantity ${line.quantity}`}>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`Decrease ${line.label}`}
-                      onClick={() => updateLineQuantity(line, line.quantity - 1)}
-                    >
-                      <Minus size={14} />
-                    </Button>
-                    <input
-                      className="qty-input"
-                      type="number"
-                      min={1}
-                      max={100}
-                      inputMode="numeric"
-                      aria-label={`Quantity for ${line.label}`}
-                      value={qtyDraft[line.operationId] ?? String(line.quantity)}
-                      onChange={(event) => setLineQuantity(line, event.target.value)}
-                      onBlur={() => commitLineQuantity(line)}
-                    />
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      aria-label={`Increase ${line.label}`}
-                      onClick={() => updateLineQuantity(line, line.quantity + 1)}
-                    >
-                      <Plus size={14} />
-                    </Button>
-                  </div>
+                  {drink && isWeightAtSale(drink, line.size) ? (
+                    <span className="metric-note" aria-label={`Weight ${line.weightKg ?? 0} kg`}>
+                      {line.weightKg ?? 0} kg
+                    </span>
+                  ) : (
+                    <div className="quantity-stepper" aria-label={`Quantity ${line.quantity}`}>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Decrease ${line.label}`}
+                        onClick={() => updateLineQuantity(line, line.quantity - 1)}
+                      >
+                        <Minus size={14} />
+                      </Button>
+                      <input
+                        className="qty-input"
+                        type="number"
+                        min={1}
+                        max={100}
+                        inputMode="numeric"
+                        aria-label={`Quantity for ${line.label}`}
+                        value={qtyDraft[line.operationId] ?? String(line.quantity)}
+                        onChange={(event) => setLineQuantity(line, event.target.value)}
+                        onBlur={() => commitLineQuantity(line)}
+                      />
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Increase ${line.label}`}
+                        onClick={() => updateLineQuantity(line, line.quantity + 1)}
+                      >
+                        <Plus size={14} />
+                      </Button>
+                    </div>
+                  )}
                   <Button
                     variant="ghost"
                     size="icon"
@@ -691,9 +785,13 @@ export function CounterView({
           <div className="portion-picker">
             {pickerDrink &&
               portionOptions(pickerDrink).map((option) => {
-                const pour = portionPour(pickerDrink, option.value, 1);
-                const short =
-                  pour <= 0 || pickerDrink.stock_ml + 0.5 < roundPour(pickerDrink, round) + pour;
+                const custom = option.customWeight === true;
+                const pour = custom ? 0 : portionPour(pickerDrink, option.value, 1);
+                const short = custom
+                  ? pickerDrink.stock_ml <= 0
+                  : pour <= 0 ||
+                    pickerDrink.stock_ml + stockTolerance(pickerDrink) <
+                      roundPour(pickerDrink, round) + pour;
                 return (
                   <button
                     key={option.value}
@@ -701,8 +799,12 @@ export function CounterView({
                     className="portion-option"
                     disabled={short}
                     onClick={() => {
-                      safeAdd(pickerDrink, option, 1);
-                      setPickerDrink(null);
+                      if (custom) {
+                        openWeightSale(pickerDrink, option);
+                      } else {
+                        safeAdd(pickerDrink, option, 1);
+                        setPickerDrink(null);
+                      }
                     }}
                   >
                     <span>{option.label}</span>
@@ -712,6 +814,68 @@ export function CounterView({
                 );
               })}
           </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={weightSale !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setWeightSale(null);
+            setWeightError("");
+          }
+        }}
+      >
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Weigh {weightSale?.drink.name ?? "food"}</DialogTitle>
+          </DialogHeader>
+          <form
+            className="form-fields"
+            onSubmit={(event) => {
+              event.preventDefault();
+              addWeighedLine();
+            }}
+          >
+            <Field label="Actual weight · kg">
+              <Input
+                type="number"
+                min="0.001"
+                max="100000"
+                step="0.001"
+                required
+                autoFocus
+                aria-label="Actual food weight kg"
+                value={weightValue}
+                onChange={(event) => {
+                  setWeightValue(event.target.value);
+                  setWeightError("");
+                }}
+              />
+            </Field>
+            <p className="metric-note">
+              {weightSale && Number(weightValue) > 0
+                ? `${formatKes(weightSale.option.price)}/kg · ${formatKes(
+                    roundLineTotal({
+                      unitPrice: weightSale.option.price,
+                      quantity: 1,
+                      weightKg: Number(weightValue),
+                    }),
+                  )}`
+                : `${weightSale?.option.price ?? 0} KES per kg`}
+            </p>
+            {weightError && (
+              <p className="inline-message error" role="alert">
+                {weightError}
+              </p>
+            )}
+            <div className="button-row">
+              <Button type="submit">Add to round</Button>
+              <Button type="button" variant="ghost" onClick={() => setWeightSale(null)}>
+                Cancel
+              </Button>
+            </div>
+          </form>
         </DialogContent>
       </Dialog>
 

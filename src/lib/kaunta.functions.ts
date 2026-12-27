@@ -425,7 +425,9 @@ const productSchema = z
     id: z.string().optional(),
     name: z.string().trim().min(1).max(60),
     // `goods` remains accepted for queued/offline payloads from older clients.
-    category: z.enum(["bottle", "goods", "keg", "pack"]),
+    category: z.enum(["bottle", "goods", "keg", "pack", "food"]),
+    foodMode: z.enum(["weight", "portion"]).optional(),
+    foodTotalCost: z.number().int().min(0).max(1_000_000_000).optional(),
     size: z.number().positive().max(100000),
     fullPrice: z.number().int().min(0).max(1000000),
     halfPrice: z.number().int().min(0).max(1000000),
@@ -446,8 +448,9 @@ const productSchema = z
       .array(
         z.object({
           label: z.string().trim().min(1).max(24),
-          ml: z.number().positive(),
+          ml: z.number().positive().max(1_000_000),
           price: z.number().int().positive(),
+          customWeight: z.boolean().optional(),
         }),
       )
       .max(8),
@@ -457,6 +460,82 @@ const productSchema = z
     updateStock: z.boolean().optional(),
   })
   .superRefine((data, context) => {
+    if (data.category === "food") {
+      if (data.foodMode !== "weight" && data.foodMode !== "portion") {
+        context.addIssue({
+          code: "custom",
+          path: ["foodMode"],
+          message: "Choose By weight or By portion",
+        });
+      }
+      if (data.size !== 1) {
+        context.addIssue({
+          code: "custom",
+          path: ["size"],
+          message: "Food uses the canonical stock representation",
+        });
+      }
+      if (data.initialStock !== Math.round(data.initialStock * 1000) / 1000) {
+        context.addIssue({
+          code: "custom",
+          path: ["initialStock"],
+          message: "Food stock supports up to 0.001 kg or full-portion equivalents",
+        });
+      }
+      const labels = new Set<string>();
+      let customWeights = 0;
+      data.cups.forEach((cup, index) => {
+        const label = cup.label.trim().toLowerCase();
+        if (!label || labels.has(label)) {
+          context.addIssue({
+            code: "custom",
+            path: ["cups", index, "label"],
+            message: "Food size names must be present and unique",
+          });
+        }
+        labels.add(label);
+        if (cup.ml !== Math.round(cup.ml * 1000) / 1000) {
+          context.addIssue({
+            code: "custom",
+            path: ["cups", index, "ml"],
+            message: "Food conversions support up to 0.001 stock units",
+          });
+        }
+        if (cup.customWeight) {
+          customWeights += 1;
+          if (data.foodMode !== "weight" || cup.ml !== 1) {
+            context.addIssue({
+              code: "custom",
+              path: ["cups", index, "customWeight"],
+              message: "Weight-at-sale needs one per-kg food size",
+            });
+          }
+        }
+      });
+      if (data.cups.length < 1 || data.cups.length > 8) {
+        context.addIssue({
+          code: "custom",
+          path: ["cups"],
+          message: "Food needs between 1 and 8 selling sizes",
+        });
+      }
+      if (customWeights > 0 && (customWeights !== 1 || data.cups.length !== 1)) {
+        context.addIssue({
+          code: "custom",
+          path: ["cups"],
+          message: "Weight-at-sale needs exactly one per-kg selling size",
+        });
+      }
+      const totalCost = data.foodTotalCost ?? 0;
+      if (data.initialStock === 0 && totalCost !== 0) {
+        context.addIssue({
+          code: "custom",
+          path: ["foodTotalCost"],
+          message: "Enter zero total paid when no opening food stock is counted",
+        });
+      }
+      return;
+    }
     if (data.category !== "pack") return;
     if (!Number.isInteger(data.size) || data.size < 1) {
       context.addIssue({
@@ -535,28 +614,39 @@ export const saveDrink = createServerFn({ method: "POST" })
     // stock fields changed (see updateStock in productSchema).
     const applyStock = !data.id || data.updateStock === true;
     const isPack = data.category === "pack";
-    const isGoods = isPack || data.category === "goods";
+    const isFood = data.category === "food";
+    const isGoods = isPack || isFood || data.category === "goods";
     const sellSingle = isPack
       ? (data.sellSingle ?? (data.shotMl > 0 && data.shotPrice > 0))
       : false;
     const sellPack = isPack ? (data.sellPack ?? data.fullPrice > 0) : false;
+    const foodTotalCost = isFood ? (data.foodTotalCost ?? 0) : 0;
+    const foodUnitCost = isFood && data.initialStock > 0 ? foodTotalCost / data.initialStock : 0;
     const row = {
       name: data.name,
-      cost: data.cost,
-      size: data.size,
-      full_price: isPack && !sellPack ? 0 : data.fullPrice,
-      half_price: data.halfPrice,
-      quarter_price: data.quarterPrice,
-      shot_ml: isPack ? (sellSingle ? 1 : 0) : data.shotMl,
-      shot_price: isPack && !sellSingle ? 0 : data.shotPrice,
-      unit: data.unit,
-      sub_unit: data.subUnit,
-      cups: data.category === "keg" ? data.cups : [],
+      ...(!isFood || applyStock
+        ? { cost: isFood ? Math.round(foodUnitCost * 100) / 100 : data.cost }
+        : {}),
+      ...(isFood
+        ? {
+            food_mode: data.foodMode ?? "portion",
+            ...(applyStock ? { food_unit_cost: foodUnitCost } : {}),
+          }
+        : { food_mode: null, food_unit_cost: null }),
+      size: isFood ? 1 : data.size,
+      full_price: isFood ? (data.cups[0]?.price ?? 0) : isPack && !sellPack ? 0 : data.fullPrice,
+      half_price: isFood ? 0 : data.halfPrice,
+      quarter_price: isFood ? 0 : data.quarterPrice,
+      shot_ml: isFood ? 0 : isPack ? (sellSingle ? 1 : 0) : data.shotMl,
+      shot_price: isFood ? 0 : isPack && !sellSingle ? 0 : data.shotPrice,
+      unit: isFood ? (data.foodMode === "weight" ? "kg" : "portion") : data.unit,
+      sub_unit: isFood ? "" : data.subUnit,
+      cups: data.category === "keg" || isFood ? data.cups : [],
       keg: data.category === "keg" ? 1 : 0,
       goods: isGoods ? 1 : 0,
       // Legacy goods stay distinguishable from the new explicit pack type.
       product_type: isPack ? "pack" : data.category === "goods" ? null : data.category,
-      divisible: data.divisible ? 1 : 0,
+      divisible: isFood ? 0 : data.divisible ? 1 : 0,
       barrel_ml: data.category === "keg" ? data.size : 50000,
       ...(applyStock
         ? {
@@ -565,7 +655,9 @@ export const saveDrink = createServerFn({ method: "POST" })
                 ? data.initialStock + data.barrels * data.size
                 : isPack
                   ? data.initialStock * data.size + data.initialPieces
-                  : data.initialStock * data.size,
+                  : isFood
+                    ? data.initialStock
+                    : data.initialStock * data.size,
             open:
               data.category === "keg"
                 ? data.initialStock + data.barrels * data.size
@@ -668,6 +760,7 @@ export const recordSale = createServerFn({ method: "POST" })
         drinkId: z.string().min(1),
         size: z.string().min(1).max(24),
         quantity: z.number().int().min(1).max(100),
+        weightKg: z.number().positive().max(100000).optional(),
         payment: z.enum(["cash", "mpesa", "deni", "owner"]),
         customer: z.string().max(60).default(""),
         phone: z.string().max(20).default(""),
@@ -677,10 +770,27 @@ export const recordSale = createServerFn({ method: "POST" })
         syncedAt: z.number().int().positive().optional(),
         shiftId: z.string().max(100).optional(),
       })
+      .superRefine((data, context) => {
+        if (data.weightKg === undefined) return;
+        if (data.quantity !== 1) {
+          context.addIssue({
+            code: "custom",
+            path: ["quantity"],
+            message: "A weighed food sale has quantity one",
+          });
+        }
+        if (data.weightKg !== Math.round(data.weightKg * 1000) / 1000) {
+          context.addIssue({
+            code: "custom",
+            path: ["weightKg"],
+            message: "Weight supports up to 0.001 kg",
+          });
+        }
+      })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
-    const { data: result, error } = await context.supabase.rpc("record_sale_timed", {
+    const params = {
       p_drink: data.drinkId,
       p_size: data.size,
       p_qty: data.quantity,
@@ -692,7 +802,16 @@ export const recordSale = createServerFn({ method: "POST" })
       p_occurred_at: data.occurredAt ?? null,
       p_synced_at: data.syncedAt ?? null,
       p_shift_id: data.shiftId ?? null,
-    });
+    };
+    if (data.weightKg) {
+      return objectResult(
+        await callRpc(context.supabase, "record_food_sale_timed", {
+          ...params,
+          p_weight: data.weightKg,
+        }),
+      );
+    }
+    const { data: result, error } = await context.supabase.rpc("record_sale_timed", params);
     if (error) throw new Error(error.message);
     return result;
   });
@@ -739,6 +858,8 @@ export const recordRestock = createServerFn({ method: "POST" })
         // shift's expected-cash equation (sql-migrations/009).
         paidFromDrawer: z.boolean().default(false),
         paidCost: z.number().int().min(0).max(100_000_000).default(0),
+        /** Food restocks carry the exact total paid, not a rounded unit cost. */
+        totalCost: z.number().int().min(0).max(1_000_000_000).optional(),
         funding: z.enum(["drawer", "mpesa", "owner"]).optional(),
         occurredAt: z.number().int().positive().optional(),
         syncedAt: z.number().int().positive().optional(),
@@ -748,7 +869,7 @@ export const recordRestock = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     const funding = data.funding ?? (data.paidFromDrawer ? "drawer" : "owner");
-    const { data: result, error } = await context.supabase.rpc("record_restock_funded", {
+    const params = {
       p_drink: data.drinkId,
       p_qty: data.quantity,
       p_note: data.note,
@@ -758,7 +879,17 @@ export const recordRestock = createServerFn({ method: "POST" })
       p_occurred_at: data.occurredAt ?? null,
       p_synced_at: data.syncedAt ?? null,
       p_shift_id: data.shiftId ?? null,
-    });
+    };
+    if (data.totalCost !== undefined) {
+      return objectResult(
+        await callRpc(context.supabase, "record_food_restock_funded", {
+          ...params,
+          p_supplier: "",
+          p_total_cost: data.totalCost,
+        }),
+      );
+    }
+    const { data: result, error } = await context.supabase.rpc("record_restock_funded", params);
     if (error) throw new Error(error.message);
     return result;
   });
@@ -1081,6 +1212,7 @@ export const recordWaste = createServerFn({ method: "POST" })
         // A reason is mandatory: waste is the one stock-out staff control,
         // and "waste" must never be a silent write-off.
         note: z.string().trim().min(1, "Add a reason for the stock loss").max(120),
+        reason: z.string().max(120).optional(),
         operationId: z.string().uuid(),
       })
       .parse(input),
@@ -1091,6 +1223,7 @@ export const recordWaste = createServerFn({ method: "POST" })
       p_qty: data.quantity,
       p_note: data.note,
       p_oid: data.operationId,
+      p_reason: data.reason ?? "",
     });
     if (error) throw new Error(error.message);
     return result;

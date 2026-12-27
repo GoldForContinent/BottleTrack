@@ -2,6 +2,8 @@ export type PendingSale = {
   drinkId: string;
   size: string;
   quantity: number;
+  /** Present only for weight-at-sale food; quantity remains one. */
+  weightKg?: number | undefined;
   payment: "cash" | "mpesa" | "deni" | "owner";
   customer: string;
   phone: string;
@@ -42,6 +44,8 @@ function parseOutbox(value: unknown): PendingSale[] {
       typeof item["drinkId"] !== "string" ||
       typeof item["size"] !== "string" ||
       !isFiniteNumber(item["quantity"]) ||
+      (item["weightKg"] !== undefined &&
+        (!isFiniteNumber(item["weightKg"]) || item["weightKg"] <= 0)) ||
       !["cash", "mpesa", "deni", "owner"].includes(String(item["payment"])) ||
       typeof item["customer"] !== "string" ||
       typeof item["round"] !== "string" ||
@@ -57,6 +61,7 @@ function parseOutbox(value: unknown): PendingSale[] {
       drinkId: item["drinkId"],
       size: item["size"],
       quantity: item["quantity"],
+      ...(isFiniteNumber(item["weightKg"]) ? { weightKg: item["weightKg"] } : {}),
       payment: item["payment"] as PendingSale["payment"],
       customer: item["customer"],
       // Older queued sales did not capture a debtor phone. Default it instead

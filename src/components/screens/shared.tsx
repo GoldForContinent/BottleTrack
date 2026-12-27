@@ -8,7 +8,7 @@ export type Drink = Tables<"drinks">;
 export type Sale = Tables<"sales">;
 export type Tab = "overview" | "counter" | "stock" | "debts" | "history" | "owner";
 export type PaymentType = "cash" | "mpesa" | "deni" | "owner";
-export type CupOption = { label: string; ml: number; price: number };
+export type CupOption = { label: string; ml: number; price: number; customWeight?: boolean };
 export type RoundLine = {
   operationId: string;
   drinkId: string;
@@ -16,6 +16,8 @@ export type RoundLine = {
   quantity: number;
   unitPrice: number;
   label: string;
+  /** Actual kilograms for a weight-at-sale food line; quantity stays one. */
+  weightKg?: number | undefined;
 };
 export function closeCounts(shift: Dashboard["shifts"][number]): Record<string, unknown> {
   const counts = shift.close_counts;

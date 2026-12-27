@@ -16,6 +16,7 @@ import {
   packStockParts,
   portionOptions,
   portionPour,
+  roundLineTotal,
   salePortionLabel,
   stockUnits,
 } from "@/lib/kaunta.rules";
@@ -38,6 +39,8 @@ function drink(overrides: Partial<DrinkRow> = {}): DrinkRow {
     stock_ml: 7500,
     open: 10,
     product_type: null,
+    food_mode: null,
+    food_unit_cost: null,
     sold_ml: 0,
     unit: "bottles",
     sub_unit: "SGL",
@@ -284,5 +287,10 @@ describe("portionPour", () => {
     expect(portionPour(drink({ goods: 1, size: 1 }), "unit", 3)).toBe(3);
     expect(portionPour(drink({ goods: 1, size: 1, shot_ml: 100 }), "sub", 2)).toBe(200);
     expect(portionPour(drink(), "cup0", 1)).toBe(0);
+  });
+
+  it("rounds weighed food totals exactly at a half-KES boundary", () => {
+    expect(roundLineTotal({ unitPrice: 15, quantity: 1, weightKg: 4.1 })).toBe(62);
+    expect(roundLineTotal({ unitPrice: 200, quantity: 1, weightKg: 0.75 })).toBe(150);
   });
 });

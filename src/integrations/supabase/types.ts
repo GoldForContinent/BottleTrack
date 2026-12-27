@@ -236,6 +236,8 @@ export type Database = {
           cost: number
           cups: Json
           divisible: number
+          food_mode: string | null
+          food_unit_cost: number | null
           full_price: number
           goods: number
           half_price: number
@@ -260,6 +262,8 @@ export type Database = {
           cost?: number
           cups?: Json
           divisible?: number
+          food_mode?: string | null
+          food_unit_cost?: number | null
           full_price?: number
           goods?: number
           half_price?: number
@@ -284,6 +288,8 @@ export type Database = {
           cost?: number
           cups?: Json
           divisible?: number
+          food_mode?: string | null
+          food_unit_cost?: number | null
           full_price?: number
           goods?: number
           half_price?: number
@@ -538,6 +544,7 @@ export type Database = {
           supplier: string
           synced_at: number | null
           t: number
+          total_cost: number | null
           uid: string
           unit_cost: number | null
         }
@@ -557,6 +564,7 @@ export type Database = {
           supplier?: string
           synced_at?: number | null
           t: number
+          total_cost?: number | null
           uid?: string
           unit_cost?: number | null
         }
@@ -576,6 +584,7 @@ export type Database = {
           supplier?: string
           synced_at?: number | null
           t?: number
+          total_cost?: number | null
           uid?: string
           unit_cost?: number | null
         }
@@ -1125,6 +1134,22 @@ export type Database = {
         }
         Returns: Json
       }
+      record_food_restock_funded: {
+        Args: {
+          p_amount?: number
+          p_drink: string
+          p_funding?: string
+          p_note?: string
+          p_oid?: string
+          p_occurred_at?: number | null
+          p_qty: number
+          p_shift_id?: string | null
+          p_supplier?: string
+          p_synced_at?: number | null
+          p_total_cost?: number
+        }
+        Returns: Json
+      }
       record_return: { Args: { p_sale_id: number }; Returns: Json }
       record_return_timed: {
         Args: {
@@ -1172,6 +1197,23 @@ export type Database = {
           p_size: string
           p_synced_at?: number | null
           p_who?: string
+        }
+        Returns: Json
+      }
+      record_food_sale_timed: {
+        Args: {
+          p_drink: string
+          p_oid?: string
+          p_occurred_at?: number | null
+          p_pay: string
+          p_phone?: string
+          p_qty: number
+          p_round?: string
+          p_shift_id?: string | null
+          p_size: string
+          p_synced_at?: number | null
+          p_who?: string
+          p_weight?: number | null
         }
         Returns: Json
       }

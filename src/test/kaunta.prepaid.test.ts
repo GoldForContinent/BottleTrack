@@ -1011,4 +1011,451 @@ describe("prepaid subscriptions and payments", () => {
       ).toEqual({ stock_ml: "1.000", open: "0.333" });
     });
   }, 30_000);
+
+  it("creates food through receipt saves and protects sold food structure", async () => {
+    await withDatabase(async (db, now) => {
+      const payload = {
+        operationId: "food-save",
+        category: "food",
+        name: "Food portions",
+        foodMode: "portion",
+        cups: [
+          { label: "Half", ml: 0.5, price: 100 },
+          { label: "Full", ml: 1, price: 180 },
+        ],
+        initialStock: 4,
+        foodTotalCost: 200,
+        updateStock: true,
+        occurredAt: now,
+        shiftId: "shift-a",
+      };
+      await rpc(
+        db,
+        OWNER,
+        "SELECT public.run_bar_operation('food-save', 'product_save', $1::jsonb) AS result",
+        [JSON.stringify(payload)],
+      );
+      const row = (
+        await db.query<{
+          id: string;
+          stock_ml: string;
+          open: string;
+          product_type: string;
+          food_mode: string;
+          food_unit_cost: string;
+        }>("SELECT * FROM public.drinks WHERE name = 'Food portions'")
+      ).rows[0]!;
+      expect(row).toMatchObject({
+        stock_ml: "4.000",
+        open: "4.000",
+        product_type: "food",
+        food_mode: "portion",
+        food_unit_cost: "50.000000",
+      });
+
+      const sale = await rpc(
+        db,
+        STAFF,
+        `SELECT public.record_sale_timed(
+          $1, 'food1', 2, 'cash', '', '', 'food-portion-sale', '',
+          $2, $3, 'shift-a'
+        ) AS result`,
+        [row.id, now + 1_000, now + 2_000],
+      );
+      expect(sale).toMatchObject({ price: 360, pour_ml: 2, stock_ml: 2 });
+
+      await rpc(
+        db,
+        OWNER,
+        "SELECT public.run_bar_operation('food-price', 'product_save', $1::jsonb) AS result",
+        [
+          JSON.stringify({
+            ...payload,
+            operationId: "food-price",
+            id: row.id,
+            cups: [
+              { label: "Half", ml: 0.5, price: 110 },
+              { label: "Full", ml: 1, price: 200 },
+            ],
+            initialStock: 999,
+            foodTotalCost: 0,
+            updateStock: false,
+          }),
+        ],
+      );
+      expect(
+        (await db.query("SELECT stock_ml, open, cups FROM public.drinks WHERE id = $1", [row.id]))
+          .rows[0],
+      ).toMatchObject({ stock_ml: "2.000", open: "4.000" });
+
+      await expect(
+        rpc(
+          db,
+          OWNER,
+          "SELECT public.run_bar_operation('food-structure', 'product_save', $1::jsonb) AS result",
+          [
+            JSON.stringify({
+              ...payload,
+              operationId: "food-structure",
+              id: row.id,
+              cups: [{ label: "Half", ml: 0.75, price: 110 }],
+              updateStock: false,
+            }),
+          ],
+        ),
+      ).rejects.toThrow("locked after the first sale");
+      await expect(
+        rpc(
+          db,
+          OWNER,
+          "SELECT public.run_bar_operation('food-remove', 'product_remove', $1::jsonb) AS result",
+          [JSON.stringify({ operationId: "food-remove", id: row.id })],
+        ),
+      ).rejects.toThrow("sales history");
+      await expect(
+        rpc(
+          db,
+          STAFF,
+          "SELECT public.run_bar_operation('food-staff-save', 'product_save', $1::jsonb) AS result",
+          [JSON.stringify({ ...payload, operationId: "food-staff-save" })],
+        ),
+      ).rejects.toThrow("Owner access");
+    });
+  }, 30_000);
+
+  it("records weighed food sales, returns, and duplicate offline replay exactly", async () => {
+    await withDatabase(async (db, now) => {
+      await db.query(
+        `INSERT INTO public.drinks(
+          id, bar_id, name, size, full_price, cost, stock_ml, open, goods, keg,
+          product_type, unit, cups, food_mode, food_unit_cost
+        ) VALUES (
+          'food-weight', 'bar-a', 'Weighted food', 1, 200, 100, 10, 10, 1, 0,
+          'food', 'kg', '[{"label":"Per kg","ml":1,"price":200,"customWeight":true}]'::jsonb,
+          'weight', 100
+        )`,
+      );
+      const sale = await rpc(
+        db,
+        STAFF,
+        `SELECT public.record_food_sale_timed(
+          'food-weight', 'food0', 1, 'cash', '', '', 'food-weight-sale', '',
+          $1, $2, 'shift-a', 0.75
+        ) AS result`,
+        [now, now + 1_000],
+      );
+      expect(sale).toMatchObject({ price: 150, pour_ml: 0.75, stock_ml: 9.25 });
+      expect(
+        (
+          await db.query(
+            "SELECT cost_per_unit FROM public.sales WHERE drink = 'food-weight' ORDER BY id DESC LIMIT 1",
+          )
+        ).rows[0],
+      ).toEqual({ cost_per_unit: "100.000000" });
+
+      const returned = await rpc(
+        db,
+        STAFF,
+        `SELECT public.record_return_timed(
+          $1, 'returned', '', 'food-weight-return', $2, $3, 'shift-a'
+        ) AS result`,
+        [sale["sale_id"], now + 2_000, now + 3_000],
+      );
+      expect(returned).toMatchObject({ pour_ml: -0.75 });
+      expect(
+        (await db.query("SELECT stock_ml FROM public.drinks WHERE id = 'food-weight'")).rows[0],
+      ).toEqual({ stock_ml: "10.000" });
+
+      const offlinePayload = {
+        operationId: "food-weight-offline",
+        drinkId: "food-weight",
+        size: "food0",
+        quantity: 1,
+        payment: "cash",
+        customer: "",
+        phone: "",
+        round: "food-round",
+        weightKg: 0.5,
+        foodMode: "weight",
+        occurredAt: now + 4_000,
+        syncedAt: now + 5_000,
+        shiftId: "shift-a",
+      };
+      const first = await rpc(
+        db,
+        STAFF,
+        "SELECT public.run_bar_operation('food-weight-offline', 'sale', $1::jsonb) AS result",
+        [JSON.stringify(offlinePayload)],
+      );
+      expect(first).toMatchObject({ price: 100, pour_ml: 0.5, stock_ml: 9.5 });
+      const replay = await rpc(
+        db,
+        STAFF,
+        "SELECT public.run_bar_operation('food-weight-offline', 'sale', $1::jsonb) AS result",
+        [JSON.stringify(offlinePayload)],
+      );
+      expect(replay).toMatchObject({ duplicate: true });
+      expect(
+        (await db.query("SELECT stock_ml FROM public.drinks WHERE id = 'food-weight'")).rows[0],
+      ).toEqual({ stock_ml: "9.500" });
+      expect(
+        (
+          await db.query(
+            "SELECT count(*)::int AS count FROM public.sales WHERE drink = 'food-weight'",
+          )
+        ).rows[0],
+      ).toEqual({ count: 3 });
+      await expect(
+        rpc(
+          db,
+          STAFF,
+          "SELECT public.run_bar_operation('food-weight-offline', 'sale', $1::jsonb) AS result",
+          [JSON.stringify({ ...offlinePayload, weightKg: 0.6 })],
+        ),
+      ).rejects.toThrow("different transaction");
+
+      await db.query(
+        `INSERT INTO public.drinks(
+          id, bar_id, name, size, full_price, cost, stock_ml, open, goods, keg,
+          product_type, unit, cups, food_mode, food_unit_cost
+        ) VALUES (
+          'food-rounding', 'bar-a', 'Rounding food', 1, 15, 1, 10, 10, 1, 0,
+          'food', 'kg', '[{"label":"Per kg","ml":1,"price":15,"customWeight":true}]'::jsonb,
+          'weight', 1
+        )`,
+      );
+      const rounding = await rpc(
+        db,
+        STAFF,
+        `SELECT public.record_food_sale_timed(
+          'food-rounding', 'food0', 1, 'cash', '', '', 'food-rounding-sale', '',
+          $1, $2, 'shift-a', 4.1
+        ) AS result`,
+        [now + 6_000, now + 7_000],
+      );
+      expect(rounding).toMatchObject({ price: 62, pour_ml: 4.1 });
+    });
+  }, 30_000);
+
+  it("weights total-paid restocks and retains small exact food costs", async () => {
+    await withDatabase(async (db, now) => {
+      await db.query(
+        `INSERT INTO public.drinks(
+          id, bar_id, name, size, full_price, cost, stock_ml, open, goods, keg,
+          product_type, unit, cups, food_mode, food_unit_cost
+        ) VALUES (
+          'food-average', 'bar-a', 'Average food', 1, 100, 40, 2, 2, 1, 0,
+          'food', 'portion', '[{"label":"Full","ml":1,"price":100}]'::jsonb,
+          'portion', 40
+        )`,
+      );
+      for (const [quantity, total, operationId, offset] of [
+        [2, 120, "food-average-restock-1", 1_000],
+        [1, 70, "food-average-restock-2", 2_000],
+      ] as const) {
+        await rpc(
+          db,
+          STAFF,
+          `SELECT public.record_food_restock_funded(
+            'food-average', $1, '', $2, '', $3, 'owner', 0,
+            $4, $5, 'shift-a'
+          ) AS result`,
+          [quantity, operationId, total, now + offset, now + offset + 1],
+        );
+      }
+      expect(
+        (
+          await db.query(
+            "SELECT stock_ml, food_unit_cost FROM public.drinks WHERE id = 'food-average'",
+          )
+        ).rows[0],
+      ).toEqual({ stock_ml: "5.000", food_unit_cost: "54.000000" });
+      expect(
+        (
+          await db.query(
+            "SELECT unit_cost, total_cost FROM public.restocks WHERE drink = 'food-average' ORDER BY t",
+          )
+        ).rows,
+      ).toEqual([
+        { unit_cost: "60.00", total_cost: "120" },
+        { unit_cost: "70.00", total_cost: "70" },
+      ]);
+
+      await db.query(
+        `INSERT INTO public.drinks(
+          id, bar_id, name, size, full_price, cost, stock_ml, open, goods, keg,
+          product_type, unit, cups, food_mode, food_unit_cost
+        ) VALUES (
+          'food-small-cost', 'bar-a', 'Small cost food', 1, 1, 0, 1, 1, 1, 0,
+          'food', 'portion', '[{"label":"Full","ml":1,"price":1}]'::jsonb,
+          'portion', 0.4
+        )`,
+      );
+      await rpc(
+        db,
+        OWNER,
+        "SELECT public.save_stocktake('{\"food-small-cost\":0.5}'::jsonb) AS result",
+      );
+      expect(
+        (
+          await db.query(
+            "SELECT totals ->> 'costed_drinks' AS costed FROM public.stocktakes WHERE bar_id = 'bar-a' ORDER BY t DESC LIMIT 1",
+          )
+        ).rows[0],
+      ).toEqual({ costed: "1" });
+
+      const offlineCount = {
+        operationId: "food-small-cost-offline-count",
+        counts: { "food-small-cost": 0.25 },
+        note: "offline count",
+        occurredAt: now + 10_000,
+        syncedAt: now + 11_000,
+        shiftId: "shift-a",
+      };
+      const counted = await rpc(
+        db,
+        OWNER,
+        "SELECT public.run_bar_operation($1, 'stocktake', $2::jsonb) AS result",
+        [offlineCount.operationId, JSON.stringify(offlineCount)],
+      );
+      expect(counted).toMatchObject({ consumed_units: 0.25, items_counted: 1 });
+      expect(
+        (await db.query("SELECT stock_ml, open FROM public.drinks WHERE id = 'food-small-cost'"))
+          .rows[0],
+      ).toEqual({ stock_ml: "0.250", open: "0.250" });
+      const replayed = await rpc(
+        db,
+        OWNER,
+        "SELECT public.run_bar_operation($1, 'stocktake', $2::jsonb) AS result",
+        [offlineCount.operationId, JSON.stringify(offlineCount)],
+      );
+      expect(replayed).toMatchObject({ duplicate: true });
+      expect(
+        (await db.query("SELECT stock_ml FROM public.drinks WHERE id = 'food-small-cost'")).rows[0],
+      ).toEqual({ stock_ml: "0.250" });
+    });
+  }, 30_000);
+
+  it("uses total-paid food costing and precise waste and stocktake counts", async () => {
+    await withDatabase(async (db, now) => {
+      await db.query(
+        `INSERT INTO public.drinks(
+          id, bar_id, name, size, full_price, cost, stock_ml, open, goods, keg,
+          product_type, unit, cups, food_mode, food_unit_cost
+        ) VALUES (
+          'food-cost', 'bar-a', 'Costed food', 1, 180, 40, 3, 3, 1, 0,
+          'food', 'portion',
+          '[{"label":"Half","ml":0.5,"price":100},{"label":"Full","ml":1,"price":180}]'::jsonb,
+          'portion', 40
+        )`,
+      );
+      await rpc(
+        db,
+        STAFF,
+        `SELECT public.record_food_restock_funded(
+          'food-cost', 1.5, '', 'food-restock', '', 300, 'drawer', 300,
+          $1, $2, 'shift-a'
+        ) AS result`,
+        [now + 1_000, now + 2_000],
+      );
+      expect(
+        (
+          await db.query(
+            "SELECT qty, unit_cost, total_cost FROM public.restocks WHERE drink = 'food-cost'",
+          )
+        ).rows[0],
+      ).toMatchObject({ qty: "1.500", unit_cost: "200.00", total_cost: "300" });
+      expect(
+        (
+          await db.query(
+            "SELECT stock_ml, food_unit_cost FROM public.drinks WHERE id = 'food-cost'",
+          )
+        ).rows[0],
+      ).toEqual({ stock_ml: "4.500", food_unit_cost: "93.333333" });
+
+      await rpc(
+        db,
+        OWNER,
+        "SELECT public.run_bar_operation('food-cost-price-only', 'product_save', $1::jsonb) AS result",
+        [
+          JSON.stringify({
+            operationId: "food-cost-price-only",
+            id: "food-cost",
+            category: "food",
+            name: "Costed food",
+            foodMode: "portion",
+            cups: [
+              { label: "Half", ml: 0.5, price: 100 },
+              { label: "Full", ml: 1, price: 180 },
+            ],
+            initialStock: 999,
+            foodTotalCost: 0,
+            updateStock: false,
+          }),
+        ],
+      );
+      expect(
+        (
+          await db.query(
+            "SELECT cost, food_unit_cost, stock_ml FROM public.drinks WHERE id = 'food-cost'",
+          )
+        ).rows[0],
+      ).toEqual({ cost: "93.33", food_unit_cost: "93.333333", stock_ml: "4.500" });
+
+      await rpc(
+        db,
+        STAFF,
+        `SELECT public.record_waste('food-cost', 0.25, 'spoiled', 'food-waste', '') AS result`,
+      );
+      expect(
+        (await db.query("SELECT stock_ml FROM public.drinks WHERE id = 'food-cost'")).rows[0],
+      ).toEqual({ stock_ml: "4.250" });
+      expect(
+        (await db.query("SELECT reason FROM public.waste WHERE drink = 'food-cost'")).rows[0],
+      ).toEqual({ reason: "spoiled" });
+      await expect(
+        rpc(
+          db,
+          STAFF,
+          `SELECT public.record_waste('food-cost', 0.1, '', 'food-waste-empty', '') AS result`,
+        ),
+      ).rejects.toThrow("reason");
+
+      const sale = await rpc(
+        db,
+        STAFF,
+        `SELECT public.record_sale_timed(
+          'food-cost', 'food0', 1, 'cash', '', '', 'food-cost-sale', '',
+          $1, $2, 'shift-a'
+        ) AS result`,
+        [now + 3_000, now + 4_000],
+      );
+      expect(sale).toMatchObject({ price: 100, pour_ml: 0.5, stock_ml: 3.75 });
+      const take = await rpc(
+        db,
+        OWNER,
+        `SELECT public.save_stocktake('{"food-cost":3.75}'::jsonb, 'food count') AS result`,
+      );
+      expect(take).toMatchObject({
+        consumed_units: 0.5,
+        cogs: 47,
+        variance_ok: true,
+        ledger: 100,
+      });
+      expect(
+        (await db.query("SELECT stock_ml, open FROM public.drinks WHERE id = 'food-cost'")).rows[0],
+      ).toEqual({ stock_ml: "3.750", open: "3.750" });
+      await expect(
+        rpc(
+          db,
+          STAFF,
+          `SELECT public.record_food_restock_funded(
+            'food-cost', 0.0001, '', 'food-bad-restock', '', 1, 'owner', 0,
+            $1, $2, 'shift-a'
+          ) AS result`,
+          [now + 5_000, now + 6_000],
+        ),
+      ).rejects.toThrow("0.001");
+    });
+  }, 30_000);
 });

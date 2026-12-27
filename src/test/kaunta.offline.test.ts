@@ -79,6 +79,14 @@ describe("Kaunta offline outbox (IndexedDB)", () => {
     expect((await readOutbox(keyB)).map((item) => item.operationId)).toEqual(["key-b"]);
   });
 
+  it("preserves weighed food payloads through the durable outbox", async () => {
+    const key = nextKey();
+    await appendOutbox(key, [{ ...sale("weight-1"), size: "food0", weightKg: 0.75 }]);
+    expect(await readOutbox(key)).toMatchObject([
+      { operationId: "weight-1", size: "food0", quantity: 1, weightKg: 0.75 },
+    ]);
+  });
+
   it("ignores malformed legacy entries instead of throwing", async () => {
     const key = nextKey();
     window.localStorage.setItem(key, JSON.stringify([{ drinkId: 1 }, sale("valid")]));

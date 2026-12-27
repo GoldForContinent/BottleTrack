@@ -98,6 +98,7 @@ export function StockView({
   // not create a Cash or M-Pesa movement; drawer and M-Pesa payments do.
   const [fundingMethod, setFundingMethod] = useState<"drawer" | "mpesa" | "owner">("owner");
   const [paidCost, setPaidCost] = useState("");
+  const [foodTotalCost, setFoodTotalCost] = useState("");
   const [barrelQty, setBarrelQty] = useState("");
   const [targetBarrels, setTargetBarrels] = useState(
     String(data.drinks.find((drink) => drink.keg === 1)?.barrels ?? 0),
@@ -153,7 +154,8 @@ export function StockView({
   }
 
   function priceLabel(drink: Drink): string {
-    if (productCategory(drink) !== "pack") return formatKes(drink.full_price);
+    const category = productCategory(drink);
+    if (category !== "pack" && category !== "food") return formatKes(drink.full_price);
     const options = portionOptions(drink);
     return options.length
       ? options.map((option) => `${formatKes(option.price)} / ${option.label}`).join(" · ")
@@ -194,20 +196,38 @@ export function StockView({
   async function submitRestock(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selected) return;
+    const category = productCategory(selected);
+    const isFood = category === "food";
     const restockQuantity = Number(quantity);
-    if (selected && productCategory(selected) === "pack" && !tryPackStockParts(selected)) {
+    if (category === "pack" && !tryPackStockParts(selected)) {
       setMessage(`Repair the pieces-inside value for ${selected.name} before restocking.`, "error");
       return;
     }
-    if (
-      selected &&
-      productCategory(selected) === "pack" &&
-      (!Number.isInteger(restockQuantity) || restockQuantity < 1)
-    ) {
+    if (category === "pack" && (!Number.isInteger(restockQuantity) || restockQuantity < 1)) {
       setMessage("Receive whole packs only — enter a whole number of packs.", "error");
       return;
     }
-    const fundedAmount = fundingMethod === "owner" ? 0 : Math.round(Number(paidCost) || 0);
+    if (
+      isFood &&
+      (!Number.isFinite(restockQuantity) ||
+        restockQuantity <= 0 ||
+        restockQuantity !== Math.round(restockQuantity * 1000) / 1000)
+    ) {
+      setMessage("Food restock supports up to 0.001 kg or full-portion equivalents.", "error");
+      return;
+    }
+    const totalPaid = isFood ? Number(foodTotalCost) : 0;
+    if (isFood && (!Number.isInteger(totalPaid) || totalPaid < 0)) {
+      setMessage("Enter the total food paid as a non-negative whole KES amount.", "error");
+      return;
+    }
+    const fundedAmount = isFood
+      ? fundingMethod === "owner"
+        ? 0
+        : totalPaid
+      : fundingMethod === "owner"
+        ? 0
+        : Math.round(Number(paidCost) || 0);
     if (fundingMethod !== "owner" && fundedAmount <= 0) {
       setMessage(
         `Enter the amount paid from ${fundingMethod === "drawer" ? "the drawer" : "M-Pesa"}.`,
@@ -228,6 +248,7 @@ export function StockView({
           paidFromDrawer: fundingMethod === "drawer",
           paidCost: fundedAmount,
           funding: fundingMethod,
+          ...(isFood ? { totalCost: totalPaid } : {}),
           occurredAt: Date.now(),
           shiftId: currentShift?.id,
         },
@@ -236,6 +257,7 @@ export function StockView({
       setQuantity("");
       setFundingMethod("owner");
       setPaidCost("");
+      setFoodTotalCost("");
       setReceiveOpen(false);
       setMessage(
         offlineResultMessage(
@@ -256,7 +278,9 @@ export function StockView({
   async function submitWaste(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!wasteTarget) return;
-    const isPack = productCategory(wasteTarget) === "pack";
+    const wasteCategory = productCategory(wasteTarget);
+    const isPack = wasteCategory === "pack";
+    const isFood = wasteCategory === "food";
     const packs = isPack ? Number(wastePacks) : 0;
     const pieces = isPack ? Number(wastePieces) : 0;
     if (isPack && !tryPackStockParts(wasteTarget)) {
@@ -283,6 +307,14 @@ export function StockView({
       setMessage("Enter a quantity greater than zero.", "error");
       return;
     }
+    if (isFood && wasteQuantityValue !== Math.round(wasteQuantityValue * 1000) / 1000) {
+      setMessage("Food waste supports up to 0.001 kg or full-portion equivalents.", "error");
+      return;
+    }
+    if (!wasteNote.trim()) {
+      setMessage("Add a reason for the stock loss.", "error");
+      return;
+    }
     setBusy(true);
     try {
       const execution = await runOffline(
@@ -294,6 +326,7 @@ export function StockView({
           // and multiplies by size. Loose pieces therefore remain exact.
           quantity: wasteQuantityValue,
           note: wasteNote,
+          ...(isFood ? { reason: wasteNote } : {}),
           operationId: crypto.randomUUID(),
           occurredAt: Date.now(),
           ...(currentShift ? { shiftId: currentShift.id } : {}),
@@ -346,7 +379,16 @@ export function StockView({
         // setting stock_ml, so this preserves the exact physical piece count.
         countedEntries.push([drink.id, packs + pieces / drink.size]);
       } else {
-        countedEntries.push([drink.id, Number(counts[drink.id] ?? stockUnits(drink))]);
+        const value = Number(counts[drink.id] ?? stockUnits(drink));
+        if (
+          productCategory(drink) === "food" &&
+          Number.isFinite(value) &&
+          value !== Math.round(value * 1000) / 1000
+        ) {
+          setMessage(`${drink.name} supports food counts up to 0.001 precision.`, "error");
+          return;
+        }
+        countedEntries.push([drink.id, value]);
       }
     }
     if (countedEntries.some(([, value]) => !Number.isFinite(value) || value < 0)) {
@@ -825,6 +867,7 @@ export function StockView({
             setQuantity("");
             setFundingMethod("owner");
             setPaidCost("");
+            setFoodTotalCost("");
           }
         }}
       >
@@ -834,7 +877,13 @@ export function StockView({
           </SheetHeader>
           <form className="form-fields stock-sheet-body" onSubmit={submitRestock}>
             <Field label="Product">
-              <Select value={selected?.id ?? ""} onValueChange={setSelectedId}>
+              <Select
+                value={selected?.id ?? ""}
+                onValueChange={(value) => {
+                  setSelectedId(value);
+                  setFoodTotalCost("");
+                }}
+              >
                 <SelectTrigger>
                   <SelectValue />
                 </SelectTrigger>
@@ -856,8 +905,20 @@ export function StockView({
             >
               <Input
                 type="number"
-                min={selected && productCategory(selected) === "pack" ? "1" : "0.1"}
-                step={selected && productCategory(selected) === "pack" ? "1" : "0.1"}
+                min={
+                  selected && productCategory(selected) === "pack"
+                    ? "1"
+                    : selected && productCategory(selected) === "food"
+                      ? "0.001"
+                      : "0.1"
+                }
+                step={
+                  selected && productCategory(selected) === "pack"
+                    ? "1"
+                    : selected && productCategory(selected) === "food"
+                      ? "0.001"
+                      : "0.1"
+                }
                 required
                 value={quantity}
                 onChange={(event) => setQuantity(event.target.value)}
@@ -883,24 +944,43 @@ export function StockView({
                 </SelectContent>
               </Select>
             </Field>
-            {fundingMethod !== "owner" && (
-              <Field
-                label={
-                  fundingMethod === "drawer"
-                    ? "Cash paid from the drawer · KES"
-                    : "M-Pesa paid · KES"
-                }
-              >
+            {selected && productCategory(selected) === "food" ? (
+              <Field label="Total paid for this food stock · KES">
                 <Input
                   type="number"
-                  min="1"
+                  min="0"
+                  step="1"
                   inputMode="numeric"
                   required
-                  value={paidCost}
+                  aria-label="Total paid for food restock"
+                  value={foodTotalCost}
                   onFocus={(event) => event.currentTarget.select()}
-                  onChange={(event) => setPaidCost(event.target.value)}
+                  onChange={(event) => setFoodTotalCost(event.target.value)}
                 />
+                <span className="field-help">
+                  Used for weighted-average cost. Drawer or M-Pesa funding must equal this amount.
+                </span>
               </Field>
+            ) : (
+              fundingMethod !== "owner" && (
+                <Field
+                  label={
+                    fundingMethod === "drawer"
+                      ? "Cash paid from the drawer · KES"
+                      : "M-Pesa paid · KES"
+                  }
+                >
+                  <Input
+                    type="number"
+                    min="1"
+                    inputMode="numeric"
+                    required
+                    value={paidCost}
+                    onFocus={(event) => event.currentTarget.select()}
+                    onChange={(event) => setPaidCost(event.target.value)}
+                  />
+                </Field>
+              )
             )}
             <Button type="submit" disabled={busy}>
               <Plus size={14} />
@@ -965,9 +1045,10 @@ export function StockView({
               <Field label={`Quantity · ${wasteTarget?.keg ? "ml" : wasteTarget?.unit || "units"}`}>
                 <Input
                   type="number"
-                  min="0.1"
-                  step="0.1"
+                  min={wasteTarget && productCategory(wasteTarget) === "food" ? "0.001" : "0.1"}
+                  step={wasteTarget && productCategory(wasteTarget) === "food" ? "0.001" : "0.1"}
                   required
+                  aria-label="Waste quantity"
                   value={wasteQuantity}
                   onChange={(event) => setWasteQuantity(event.target.value)}
                 />
@@ -1046,7 +1127,7 @@ export function StockView({
                         className="max-w-32"
                         type="number"
                         min="0"
-                        step="0.1"
+                        step={productCategory(drink) === "food" ? "0.001" : "0.1"}
                         required
                         value={counts[drink.id] ?? String(stockUnits(drink))}
                         onChange={(event) =>

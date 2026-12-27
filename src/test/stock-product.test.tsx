@@ -129,6 +129,18 @@ function openPackProductForm() {
   return { sheet, form };
 }
 
+function openFoodProductForm() {
+  fireEvent.click(screen.getByRole("button", { name: "Add product" }));
+  const sheet = screen.getByTestId("sheet");
+  fireEvent.click(within(sheet).getByRole("button", { name: /^Food/ }));
+  fireEvent.change(screen.getByLabelText("Product name"), {
+    target: { value: "Food product" },
+  });
+  const form = sheet.querySelector("form");
+  if (!form) throw new Error("Product form was not rendered");
+  return { sheet, form };
+}
+
 function fillPackForm() {
   fireEvent.change(screen.getByLabelText("Pieces inside"), { target: { value: "20" } });
   fireEvent.change(screen.getByLabelText("Purchase price per full pack"), {
@@ -219,7 +231,7 @@ describe("Stock product form", () => {
     expect(within(sheet).getByRole("button", { name: /^Bottle/ })).toBeInTheDocument();
     expect(within(sheet).getByRole("button", { name: /^Keg/ })).toBeInTheDocument();
     expect(within(sheet).getByRole("button", { name: /^Pack item/ })).toBeInTheDocument();
-    expect(within(sheet).getByRole("button", { name: /^Food/ })).toBeDisabled();
+    expect(within(sheet).getByRole("button", { name: /^Food/ })).toBeEnabled();
     expect(within(sheet).getByLabelText("Whole-pack price")).toBeInTheDocument();
     expect(within(sheet).queryByText(/sub-unit|ml/i)).not.toBeInTheDocument();
   });
@@ -333,5 +345,69 @@ describe("Stock product form", () => {
     expect(within(sheet).getByLabelText("Pieces inside")).toHaveValue(20);
     fireEvent.click(within(sheet).getByRole("switch", { name: "Whole pack" }));
     expect(within(sheet).getByLabelText("Whole-pack price")).toBeInTheDocument();
+  });
+
+  it("saves portion food with opening stock, total paid, and selling sizes", async () => {
+    runOfflineMock.mockResolvedValue({ status: "synced", result: { id: "food-1" } });
+    render(<StockView data={data} role="owner" onRefresh={vi.fn()} />);
+    const { sheet, form } = openFoodProductForm();
+    fireEvent.change(screen.getByLabelText("Opening food stock portions"), {
+      target: { value: "2.5" },
+    });
+    fireEvent.change(screen.getByLabelText("Total paid for opening food stock"), {
+      target: { value: "500" },
+    });
+    fireEvent.change(screen.getByLabelText("Food size 1 name"), {
+      target: { value: "Full portion" },
+    });
+    fireEvent.change(screen.getByLabelText("Food size 1 quantity"), {
+      target: { value: "1" },
+    });
+    fireEvent.change(screen.getByLabelText("Food size 1 price"), {
+      target: { value: "180" },
+    });
+    fireEvent.submit(form);
+
+    await waitFor(() => expect(runOfflineMock).toHaveBeenCalledOnce());
+    expect(runOfflineMock.mock.calls[0]?.[2]).toMatchObject({
+      category: "food",
+      foodMode: "portion",
+      foodTotalCost: 500,
+      initialStock: 2.5,
+      size: 1,
+      unit: "portion",
+      cups: [{ label: "Full portion", ml: 1, price: 180 }],
+      updateStock: true,
+    });
+    await waitFor(() => expect(screen.queryByTestId("sheet")).not.toBeInTheDocument());
+    expect(sheet).not.toBeInTheDocument();
+  });
+
+  it("saves weight-at-sale food with a per-kg selling size", async () => {
+    runOfflineMock.mockResolvedValue({ status: "synced", result: { id: "food-weight" } });
+    render(<StockView data={data} role="owner" onRefresh={vi.fn()} />);
+    const { form } = openFoodProductForm();
+    fireEvent.click(screen.getByRole("button", { name: "By weight" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Enter weight at sale" }));
+    fireEvent.change(screen.getByLabelText("Opening food stock kg"), {
+      target: { value: "10" },
+    });
+    fireEvent.change(screen.getByLabelText("Total paid for opening food stock"), {
+      target: { value: "1000" },
+    });
+    fireEvent.change(screen.getByLabelText("Food size 1 price"), {
+      target: { value: "200" },
+    });
+    fireEvent.submit(form);
+
+    await waitFor(() => expect(runOfflineMock).toHaveBeenCalledOnce());
+    expect(runOfflineMock.mock.calls[0]?.[2]).toMatchObject({
+      category: "food",
+      foodMode: "weight",
+      foodTotalCost: 1000,
+      initialStock: 10,
+      unit: "kg",
+      cups: [{ label: "Per kg", ml: 1, price: 200, customWeight: true }],
+    });
   });
 });

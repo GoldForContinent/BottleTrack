@@ -118,6 +118,7 @@ export function stockUnits(drink: { stock_ml: number; size: number; keg: number 
 }
 
 export type ProductCategory = "bottle" | "keg" | "pack" | "food";
+export type FoodMode = "weight" | "portion";
 
 type ProductKind = {
   keg: number;
@@ -200,7 +201,8 @@ export function formatStockLabel(drink: Tables<"drinks">): string {
   }
   if (category === "food") {
     const units = stockUnits(drink);
-    return `${quantityLabel(units)} ${pluralize(drink.unit || "piece", units)}`;
+    const unit = drink.unit === "kg" ? "kg" : pluralize(drink.unit || "portion", units);
+    return `${quantityLabel(units)} ${unit}`;
   }
   return `${quantityLabel(stockUnits(drink))} ${drink.unit || "units"}`;
 }
@@ -215,14 +217,18 @@ export function productDescription(drink: Tables<"drinks">): string {
       return `${drink.unit || "Pack"} · check pieces inside`;
     }
   }
-  if (category === "food") return "Food";
+  if (category === "food") {
+    return drink.food_mode === "weight" ? "Food · by weight" : "Food · portions";
+  }
   return `${drink.size} ml bottle`;
 }
 
 type DrinkRow = Tables<"drinks">;
 
 /** Which portions of a product can be sold, at what price, in menu order. */
-export function portionOptions(drink: DrinkRow): { value: string; label: string; price: number }[] {
+export function portionOptions(
+  drink: DrinkRow,
+): { value: string; label: string; price: number; customWeight?: boolean }[] {
   if (drink.keg === 1) {
     if (!Array.isArray(drink.cups)) return [];
     return drink.cups.flatMap((entry, index) => {
@@ -268,9 +274,30 @@ export function portionOptions(drink: DrinkRow): { value: string; label: string;
     return options.filter((option) => option.price > 0);
   }
   if (productCategory(drink) === "food") {
-    return [{ value: "unit", label: drink.unit || "Piece", price: drink.full_price }].filter(
-      (option) => option.price > 0,
-    );
+    if (!Array.isArray(drink.cups)) return [];
+    return drink.cups.flatMap((entry, index) => {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [];
+      const label = entry["label"];
+      const ml = entry["ml"];
+      const price = entry["price"];
+      if (
+        typeof label !== "string" ||
+        typeof ml !== "number" ||
+        ml <= 0 ||
+        typeof price !== "number" ||
+        price <= 0
+      ) {
+        return [];
+      }
+      return [
+        {
+          value: `food${index}`,
+          label,
+          price,
+          customWeight: entry["customWeight"] === true,
+        },
+      ];
+    });
   }
   const options = [{ value: "full", label: "Full", price: drink.full_price }];
   if (drink.divisible === 1 && drink.half_price > 0)
@@ -285,22 +312,32 @@ export function portionOptions(drink: DrinkRow): { value: string; label: string;
 /** Human-readable portion names for historical sales and exports. Bottle and
  * keg values intentionally retain their existing wire-format labels. */
 export function portionLabel(drink: DrinkRow | undefined, value: string): string {
-  if (!drink || productCategory(drink) !== "pack") return value;
+  if (!drink) return value;
+  const category = productCategory(drink);
+  if (category !== "pack" && category !== "food") return value;
   const option = portionOptions(drink).find((item) => item.value === value);
   if (option) return option.label;
+  if (category === "food") return value;
   if (value === "unit") return `Whole ${drink.unit || "pack"}`;
   if (value === "sub") return drink.sub_unit || "Single piece";
   return value;
 }
 
 export function salePortionLabel(
-  sale: { drink: string; size: string },
+  sale: { drink: string; size: string; pour_ml?: number | null },
   drinks: DrinkRow[],
 ): string {
-  return portionLabel(
-    drinks.find((drink) => drink.id === sale.drink),
-    sale.size,
-  );
+  const drink = drinks.find((item) => item.id === sale.drink);
+  const label = portionLabel(drink, sale.size);
+  if (
+    drink &&
+    productCategory(drink) === "food" &&
+    isWeightAtSale(drink, sale.size) &&
+    typeof sale.pour_ml === "number"
+  ) {
+    return `${label} · ${quantityLabel(sale.pour_ml)} kg`;
+  }
+  return label;
 }
 
 /**
@@ -319,6 +356,15 @@ export function portionPour(drink: DrinkRow, size: string, qty: number): number 
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) return 0;
     const ml = entry["ml"];
     return typeof ml === "number" ? round3(ml * q) : 0;
+  }
+  if (productCategory(drink) === "food") {
+    const match = /^food(\d+)$/.exec(size);
+    if (!match || !Array.isArray(drink.cups)) return 0;
+    const entry = drink.cups[Number(match[1])];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return 0;
+    if (entry["customWeight"] === true) return 0;
+    const ml = entry["ml"];
+    return typeof ml === "number" && ml > 0 ? round3(ml * q) : 0;
   }
   if (drink.product_type === "pack") {
     try {
@@ -344,4 +390,45 @@ export function portionPour(drink: DrinkRow, size: string, qty: number): number 
   if (size === "quarter" && drink.divisible === 1) return round3(drink.size * 0.25 * q);
   if (size === "shot" && (drink.shot_ml ?? 0) > 0) return round3(drink.shot_ml * q);
   return 0;
+}
+
+/** Whether a food portion asks the operator to enter an actual weight. */
+export function isWeightAtSale(drink: DrinkRow, size: string): boolean {
+  if (productCategory(drink) !== "food" || !Array.isArray(drink.cups)) return false;
+  const match = /^food(\d+)$/.exec(size);
+  if (!match) return false;
+  const entry = drink.cups[Number(match[1])];
+  return Boolean(
+    entry && typeof entry === "object" && !Array.isArray(entry) && entry["customWeight"] === true,
+  );
+}
+
+/** Stock consumed by a round line. Weighed lines carry their actual kg instead
+ * of the one-kilogram conversion stored in the selling definition. */
+export function roundLinePour(
+  drink: DrinkRow,
+  line: { size: string; quantity: number; weightKg?: number | undefined },
+): number {
+  if (isWeightAtSale(drink, line.size)) {
+    return typeof line.weightKg === "number" && Number.isFinite(line.weightKg) && line.weightKg > 0
+      ? Math.round(line.weightKg * 1000) / 1000
+      : 0;
+  }
+  return portionPour(drink, line.size, line.quantity);
+}
+
+/** Display/charge total shared by the counter, confirmation, and receipt. */
+export function roundLineTotal(line: {
+  unitPrice: number;
+  quantity: number;
+  weightKg?: number | undefined;
+}): number {
+  if (typeof line.weightKg === "number" && Number.isFinite(line.weightKg) && line.weightKg > 0) {
+    // Food weights have at most three decimal places and prices are whole KES.
+    // Calculate in integer milli-kg so a half-KES boundary cannot be moved by
+    // binary floating-point error (PostgreSQL rounds the numeric value exactly).
+    const numerator = Math.round(line.unitPrice) * Math.round(line.weightKg * 1000);
+    return Math.floor(numerator / 1000) + (numerator % 1000 >= 500 ? 1 : 0);
+  }
+  return line.unitPrice * line.quantity;
 }

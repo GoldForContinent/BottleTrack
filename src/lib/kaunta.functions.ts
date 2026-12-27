@@ -458,8 +458,17 @@ const productSchema = z
     // Price-only edits omit stock_ml/open/barrels. Pack size corrections are
     // accompanied by normalized pack/loose-piece counts so stock is preserved.
     updateStock: z.boolean().optional(),
+    reason: z.string().trim().max(300).optional(),
+    shiftId: z.string().max(100).optional(),
   })
   .superRefine((data, context) => {
+    if (data.id && !data.reason) {
+      context.addIssue({
+        code: "custom",
+        path: ["reason"],
+        message: "Enter a reason for this product change",
+      });
+    }
     if (data.category === "food") {
       if (data.foodMode !== "weight" && data.foodMode !== "portion") {
         context.addIssue({
@@ -669,15 +678,18 @@ export const saveDrink = createServerFn({ method: "POST" })
         : {}),
     };
     if (data.id) {
-      const { data: updated, error } = await context.supabase
-        .from("drinks")
-        .update(row)
-        .eq("id", data.id)
-        .eq("bar_id", barId)
-        .select("*")
-        .single();
-      if (error) throw new Error(error.message);
-      return updated;
+      // Use the same owner-checked mapping as receipt/replay writes. The
+      // wrapper installs the audit context and requires the edit reason.
+      return (await callRpc(context.supabase, "save_drink_audited", {
+        p_bar_id: barId,
+        p_payload: {
+          ...data,
+          id: data.id,
+          reason: data.reason,
+          operationId: crypto.randomUUID(),
+          occurredAt: Date.now(),
+        } as Json,
+      })) as Json;
     }
     const { data: created, error } = await context.supabase
       .from("drinks")
@@ -690,16 +702,28 @@ export const saveDrink = createServerFn({ method: "POST" })
 
 export const removeDrink = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input) => z.object({ id: z.string().min(1) }).parse(input))
+  .inputValidator((input) =>
+    z
+      .object({
+        id: z.string().min(1),
+        reason: z.string().trim().min(1).max(300),
+        operationId: z.string().uuid().optional(),
+        shiftId: z.string().max(100).optional(),
+      })
+      .parse(input),
+  )
   .handler(async ({ data, context }) => {
     const { barId } = await requireOwnerDesk(context.supabase, context.userId);
-    const { error } = await context.supabase
-      .from("drinks")
-      .delete()
-      .eq("id", data.id)
-      .eq("bar_id", barId);
-    if (error) throw new Error(error.message);
-    return { ok: true };
+    return (await callRpc(context.supabase, "remove_drink_audited", {
+      p_bar_id: barId,
+      p_payload: {
+        id: data.id,
+        reason: data.reason,
+        operationId: data.operationId ?? crypto.randomUUID(),
+        occurredAt: Date.now(),
+        shiftId: data.shiftId,
+      } as Json,
+    })) as Json;
   });
 
 export const offlineOperationTypes = [

@@ -56,6 +56,20 @@ describe("consolidated History presentation", () => {
     expect(groups[0]?.events[0]?.occurred_at).toBe(AFTER_MIDNIGHT);
   });
 
+  it("exports recorded shift names instead of internal shift IDs", () => {
+    const shift: AuditShift = {
+      id: "shift-a",
+      barId: "bar-a",
+      userId: "staff",
+      userName: "Staff",
+      openAt: OPEN,
+      closeAt: null,
+    };
+    const csv = historyEventsToCsv([event({ actor_name: "Owner" })], [shift]);
+    expect(csv.split("\r\n")[1]).toMatch(/,"Staff","Sale"$/);
+    expect(csv).not.toContain("shift-a");
+  });
+
   it("does not invent missing people, products, payments, or notes", () => {
     const missing = event({
       id: 2,

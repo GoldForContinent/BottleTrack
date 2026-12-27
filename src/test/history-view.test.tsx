@@ -82,6 +82,7 @@ describe("History screen", () => {
     mocks.history.mockResolvedValue(result);
     render(<HistoryView data={data} onRefresh={vi.fn()} />);
     expect(await screen.findByText(/Staff sold Drink/)).toBeInTheDocument();
+    expect(screen.queryByText(/shift-a/)).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "All" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Sales" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Activity" })).toBeInTheDocument();

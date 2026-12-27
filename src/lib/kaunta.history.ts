@@ -661,7 +661,13 @@ function csvCell(value: unknown): string {
   return `"${String(value ?? "").replaceAll('"', '""')}"`;
 }
 
-export function historyEventsToCsv(events: HistoryEvent[]): string {
+function historyShiftLabel(event: HistoryEvent, shifts: AuditShift[]): string {
+  if (!event.shift_id) return NOT_RECORDED;
+  const shift = shifts.find((candidate) => candidate.id === event.shift_id);
+  return shift?.userName || historyText(event.shift_user_name) || NOT_RECORDED;
+}
+
+export function historyEventsToCsv(events: HistoryEvent[], shifts: AuditShift[] = []): string {
   const header = [
     "Date (Nairobi)",
     "Time (Nairobi)",
@@ -680,7 +686,7 @@ export function historyEventsToCsv(events: HistoryEvent[]): string {
       historySentence(event),
       historyActor(event),
       historyRole(event),
-      event.shift_id ? event.shift_id : NOT_RECORDED,
+      historyShiftLabel(event, shifts),
       historyNote(event) || NOT_RECORDED,
     ];
   });

@@ -338,6 +338,41 @@ describe("Stock product form", () => {
     });
   });
 
+  it("keeps long pack labels in a responsive row without changing ordinary rows", () => {
+    const matches = {
+      ...packRow,
+      name: "matches",
+      size: 8,
+      stock_ml: 50,
+      unit: "Matches packet",
+      sub_unit: "Match box",
+      full_price: 60,
+      shot_ml: 1,
+      shot_price: 5,
+    };
+    const ordinary = {
+      ...packRow,
+      id: "bottle-1",
+      name: "Chrome",
+      size: 750,
+      stock_ml: 750,
+      full_price: 1000,
+      goods: 0,
+      product_type: "bottle",
+    };
+    const layoutData = { ...data, drinks: [matches, ordinary] } as unknown as Dashboard;
+    render(<StockView data={layoutData} role="owner" onRefresh={vi.fn()} />);
+
+    const productName = screen.getByText("matches", { selector: ".stock-name strong" });
+    const packRowElement = productName.closest(".stock-row");
+    expect(packRowElement).toHaveClass("stock-row-pack");
+    expect(packRowElement).toHaveTextContent("KES 60 / Whole Matches packet · KES 5 / Match box");
+    expect(packRowElement).toHaveTextContent("6 Matches packets + 2 Match boxes");
+
+    const ordinaryName = screen.getByText("Chrome", { selector: ".stock-name strong" });
+    expect(ordinaryName.closest(".stock-row")).not.toHaveClass("stock-row-pack");
+  });
+
   it("lists unpriced pack items for repair without changing their stock", () => {
     render(<StockView data={packData} role="owner" onRefresh={vi.fn()} />);
 

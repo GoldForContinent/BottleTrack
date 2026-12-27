@@ -657,7 +657,10 @@ export function StockView({
               <span />
             </div>
             {visibleDrinks.map((drink) => (
-              <div className="stock-row" key={drink.id}>
+              <div
+                className={`stock-row${productCategory(drink) === "pack" ? " stock-row-pack" : ""}`}
+                key={drink.id}
+              >
                 <div className="stock-name">
                   <strong>{drink.name}</strong>
                   <span>

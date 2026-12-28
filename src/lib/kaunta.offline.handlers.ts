@@ -10,6 +10,7 @@ import {
   returnSale,
   saveReturn,
 } from "@/lib/kaunta.functions";
+import { recordOwnerMoney } from "@/lib/kaunta.owner-money.functions";
 import type {
   OfflineOperationHandlers,
   OfflineOperationType,
@@ -35,6 +36,7 @@ export function useOfflineOperationHandlers(): OfflineOperationHandlers {
   const recordOwnerCashTakeFn = useServerFn(recordOwnerCashTake);
   const adjustDebtFn = useServerFn(adjustDebt);
   const recordMoneyFn = useServerFn(recordMoney);
+  const recordOwnerMoneyFn = useServerFn(recordOwnerMoney);
   const runBarOperationFn = useServerFn(runBarOperation);
   const executeReceipt = useCallback(
     (type: OfflineOperationType, payload: unknown) => {
@@ -71,7 +73,25 @@ export function useOfflineOperationHandlers(): OfflineOperationHandlers {
       owner_cash_take: (payload) => recordOwnerCashTakeFn({ data: payload as never }),
       debt: (payload) => adjustDebtFn({ data: payload as never }),
       waste: (payload) => executeReceipt("waste", payload),
-      money: (payload) => recordMoneyFn({ data: payload as never }),
+      money: (payload) => {
+        const record = payloadRecord(payload);
+        const category = typeof record["category"] === "string" ? record["category"] : "";
+        const legacyCategories = new Set([
+          "Cash added",
+          "Staff lunch",
+          "Transport",
+          "Other expense",
+          "M-Pesa charges",
+          "Moved between cash and M-Pesa",
+        ]);
+        const ownerReportEntry =
+          record["ownerMoney"] === true ||
+          record["frequency"] !== undefined ||
+          !legacyCategories.has(category);
+        return ownerReportEntry
+          ? recordOwnerMoneyFn({ data: payload as never })
+          : recordMoneyFn({ data: payload as never });
+      },
       debt_phone: (payload) => executeReceipt("debt_phone", payload),
       stocktake: (payload) => executeReceipt("stocktake", payload),
       barrel: (payload) => executeReceipt("barrel", payload),
@@ -87,6 +107,7 @@ export function useOfflineOperationHandlers(): OfflineOperationHandlers {
       adjustDebtFn,
       executeReceipt,
       recordMoneyFn,
+      recordOwnerMoneyFn,
       recordOwnerCashTakeFn,
       recordRestockFn,
       recordSaleFn,

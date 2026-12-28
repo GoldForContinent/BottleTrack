@@ -12,9 +12,42 @@ export const MONEY_CATEGORIES = [
   "Moved between cash and M-Pesa",
   "Shortage",
   "Surplus",
+  "Wages",
+  "Rent",
+  "Bills",
+  "Licences",
+  "Repairs",
+  "Tax",
+  "Loan interest",
+  "Loan repayment",
+  "Equipment bought",
+  "Stock loss",
+] as const;
+
+export const OWNER_MONEY_CATEGORIES = [
+  "Cash added",
+  "Staff lunch",
+  "Transport",
+  "Other expense",
+  "M-Pesa charges",
+  "Moved between cash and M-Pesa",
+  "Owner took",
+  "Wages",
+  "Rent",
+  "Bills",
+  "Licences",
+  "Repairs",
+  "Tax",
+  "Loan interest",
+  "Loan repayment",
+  "Equipment bought",
+  "Shortage",
+  "Surplus",
+  "Stock loss",
 ] as const;
 
 export type MoneyCategory = (typeof MONEY_CATEGORIES)[number];
+export type OwnerMoneyCategory = (typeof OWNER_MONEY_CATEGORIES)[number];
 export type MoneyAccount = "cash" | "mpesa";
 
 export type MoneyCategoryTotal = {
@@ -43,6 +76,7 @@ export type MoneyStatementEntry = {
   operation_id: string | null;
   reverses_id: number | null;
   owner_flagged: boolean;
+  frequency?: "once" | "monthly";
 };
 
 export type MoneyAccountStatement = {

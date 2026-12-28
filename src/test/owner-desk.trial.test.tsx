@@ -26,7 +26,7 @@ vi.mock("@/lib/kaunta.offline.execution", () => ({
   runOffline: vi.fn(),
   offlineResultMessage: vi.fn(),
 }));
-vi.mock("@/components/screens/money", () => ({ MoneyStatementPanel: () => null }));
+vi.mock("@/components/screens/owner-money", () => ({ OwnerMoneyPanel: () => null }));
 vi.mock("@/components/screens/owner-shifts", () => ({ OwnerShiftPanel: () => null }));
 vi.mock("@/components/screens/stock", () => ({ VarianceChip: () => null }));
 vi.mock("@/components/screens/shared", () => ({

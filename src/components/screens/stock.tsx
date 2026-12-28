@@ -330,6 +330,9 @@ export function StockView({
           ...(isFood ? { reason: wasteNote } : {}),
           operationId: crypto.randomUUID(),
           occurredAt: Date.now(),
+          // Preserve the buying-cost snapshot at the moment the loss is
+          // recorded. A later sync must not reconstruct it from today's price.
+          costSnapshot: wasteTarget,
           ...(currentShift ? { shiftId: currentShift.id } : {}),
         },
         wasteFn,

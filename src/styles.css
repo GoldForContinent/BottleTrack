@@ -2165,3 +2165,323 @@
     display: none;
   }
 }
+
+/* Owner Money: a compact, phone-first report built on the existing tokens. */
+.owner-money {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.owner-money-head,
+.owner-money-export-bar,
+.owner-money-account-head,
+.owner-money-warning {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.owner-money-head h2 {
+  margin: 0;
+  font-size: 22px;
+}
+.owner-money-head p {
+  margin: 3px 0 0;
+}
+.owner-money-toolbar,
+.owner-money-export-bar .button-row {
+  flex-wrap: wrap;
+}
+.owner-money-date-bar {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+.owner-money-date-bar > button {
+  min-width: 0;
+  padding-inline: 8px;
+  white-space: normal;
+}
+.owner-money-date-bar > button:nth-child(2) {
+  justify-self: stretch;
+}
+.owner-money-mode-bar,
+.owner-money-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+.owner-money-tabs {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.owner-money-mode-bar .counter-tab,
+.owner-money-tabs .counter-tab {
+  min-height: 40px;
+  padding: 7px 4px;
+  font-size: 12px;
+  white-space: normal;
+}
+.owner-money-custom-range {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.owner-money-export-bar {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  font-size: 12px;
+}
+.owner-money-real-card,
+.owner-money-account-card,
+.owner-money-shift-card,
+.owner-money-section {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+.owner-money-real-card {
+  background: var(--surface-raised);
+}
+.owner-money-real-value {
+  display: block;
+  margin: 5px 0 8px;
+  color: var(--primary);
+  font-size: clamp(30px, 9vw, 48px);
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.owner-money-real-card p {
+  margin: 5px 0;
+}
+.owner-money-text-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--primary);
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.owner-money-profit-lines {
+  display: grid;
+  gap: 6px;
+}
+.owner-money-profit-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 54px;
+  padding: 9px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  color: var(--foreground);
+  text-align: left;
+  cursor: pointer;
+}
+.owner-money-profit-line > span:first-child {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.owner-money-profit-line small {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 1.3;
+}
+.owner-money-line-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.owner-money-result-line {
+  border-color: var(--primary);
+  background: var(--secondary);
+}
+.owner-money-loss,
+.owner-money-loss strong,
+.owner-money-loss .owner-money-line-value {
+  color: var(--destructive);
+}
+.owner-money-sales-breakdown {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+.owner-money-sales-breakdown span {
+  display: flex;
+  justify-content: space-between;
+  gap: 5px;
+  padding: 7px;
+  background: var(--muted);
+  border-radius: var(--radius-sm);
+}
+.owner-money-notes {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.owner-money-notes p {
+  margin: 0;
+}
+.owner-money-warning {
+  margin-top: 8px;
+}
+.owner-money-warning-text {
+  color: var(--destructive);
+}
+.owner-money-tab-panel {
+  display: grid;
+  gap: 12px;
+  padding-top: 4px;
+}
+.owner-money-as-at p {
+  margin: 4px 0 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.owner-money-account-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.owner-money-account-card,
+.owner-money-shift-card {
+  padding: 9px;
+}
+.owner-money-account-head h3,
+.owner-money-section h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.owner-money-account-head > strong {
+  color: var(--primary);
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.owner-money-account-totals {
+  display: grid;
+  gap: 3px;
+  margin: 8px 0;
+  font-size: 11px;
+}
+.owner-money-account-totals span {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+}
+.owner-money-details {
+  min-width: 0;
+  font-size: 12px;
+}
+.owner-money-details summary {
+  cursor: pointer;
+  color: var(--primary);
+}
+.owner-money-category-list {
+  display: grid;
+  gap: 5px;
+  margin-top: 7px;
+}
+.owner-money-category-row {
+  display: grid;
+  gap: 2px;
+  padding-top: 5px;
+  border-top: 1px solid var(--ledger-line);
+}
+.owner-money-category-row span:last-child {
+  color: var(--muted-foreground);
+  font-size: 10px;
+}
+.owner-money-section {
+  display: grid;
+  gap: 9px;
+}
+.owner-money-shift-card {
+  display: grid;
+  gap: 5px;
+}
+.owner-money-shift-head,
+.owner-money-shift-row {
+  display: grid;
+  grid-template-columns: 0.8fr 1fr 1fr 1fr;
+  gap: 4px;
+  align-items: start;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.owner-money-shift-head {
+  color: var(--muted-foreground);
+}
+.owner-money-shift-row {
+  padding-top: 5px;
+  border-top: 1px solid var(--ledger-line);
+}
+.owner-money-shift-row span {
+  overflow-wrap: anywhere;
+}
+.owner-money-balance-total {
+  margin: 0;
+  font-size: 16px;
+}
+.owner-money-dialog-value {
+  color: var(--primary);
+  font-size: 24px;
+  font-weight: 700;
+}
+.owner-money-entry-dialog {
+  max-height: 82dvh;
+  overflow: auto;
+}
+.owner-money-entry-list {
+  max-height: 50dvh;
+  overflow: auto;
+}
+.owner-money-record-dialog {
+  max-height: 88dvh;
+  overflow: auto;
+}
+
+@media (max-width: 420px) {
+  .owner-money-date-bar {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 4px;
+  }
+  .owner-money-date-bar > button {
+    font-size: 11px;
+  }
+  .owner-money-account-grid {
+    gap: 5px;
+  }
+  .owner-money-account-card {
+    padding: 7px;
+  }
+  .owner-money-account-head {
+    align-items: flex-start;
+  }
+  .owner-money-account-head > strong {
+    font-size: 14px;
+  }
+  .owner-money-shift-head,
+  .owner-money-shift-row {
+    grid-template-columns: 0.7fr 1fr 1fr 1fr;
+    font-size: 9px;
+  }
+}

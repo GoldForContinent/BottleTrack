@@ -14,7 +14,12 @@ const migrations = [
     .sort()
     .map((file) => `drizzle/migrations/${file}`),
   ...readdirSync(`${ROOT}sql-migrations`)
-    .filter((file) => /^\d{3}_.*\.sql$/.test(file) && file !== "030_owner_money_report.sql")
+    .filter(
+      (file) =>
+        /^\d{3}_.*\.sql$/.test(file) &&
+        file !== "030_owner_money_report.sql" &&
+        file !== "031_owner_money_barrel_cost_guard.sql",
+    )
     .sort()
     .map((file) => `sql-migrations/${file}`),
 ];
@@ -107,6 +112,9 @@ async function withDatabase(run: (db: PGlite, now: number) => Promise<void>) {
     // Install 030 after audit/history, matching the real migration order and
     // allowing its baseline and existing audit rows to be captured.
     await db.exec(readFileSync(`${ROOT}sql-migrations/030_owner_money_report.sql`, "utf8"));
+    await db.exec(
+      readFileSync(`${ROOT}sql-migrations/031_owner_money_barrel_cost_guard.sql`, "utf8"),
+    );
     await run(db, now);
   } finally {
     await db.close();
@@ -129,6 +137,9 @@ describe("Owner Money SQL", () => {
       };
       const before = await countSnapshots();
       await db.exec(readFileSync(`${ROOT}sql-migrations/030_owner_money_report.sql`, "utf8"));
+      await db.exec(
+        readFileSync(`${ROOT}sql-migrations/031_owner_money_barrel_cost_guard.sql`, "utf8"),
+      );
       expect(await countSnapshots()).toEqual(before);
     });
   });
@@ -322,6 +333,68 @@ describe("Owner Money SQL", () => {
         "SELECT count(*)::int AS count FROM public.stock_value_snapshots WHERE bar_id = 'bar-a'",
       );
       expect(snapshots.rows[0]?.count).toBeGreaterThan(0);
+    });
+  });
+
+  it("does not price backdated barrel taps from the current product", async () => {
+    await withDatabase(async (db, now) => {
+      await db.query(
+        `INSERT INTO public.drinks(
+          id, bar_id, name, size, full_price, half_price, quarter_price,
+          stock_ml, open, divisible, keg, goods, cost, product_type, barrel_ml, barrels
+        ) VALUES
+          ('keg-backdated', 'bar-a', 'Backdated keg', 500, 100, 50, 25,
+           60000, 60000, 1, 1, 0, 3000, 'keg', 50000, 1),
+          ('keg-current', 'bar-a', 'Current keg', 500, 100, 50, 25,
+           60000, 60000, 1, 1, 0, 3000, 'keg', 50000, 1)`,
+      );
+      const operation = "00000000-0000-0000-0000-000000000301";
+      await rpc(db, OWNER, `SELECT public.run_bar_operation($1, 'barrel', $2::jsonb) AS result`, [
+        operation,
+        JSON.stringify({
+          operationId: operation,
+          drinkId: "keg-backdated",
+          action: "tap",
+          quantity: 10000,
+          occurredAt: now - 1000,
+          syncedAt: now,
+          shiftId: "shift-a",
+        }),
+      ]);
+      const backdatedWaste = await db.query<{ unit_cost: number | null }>(
+        "SELECT unit_cost::float8 AS unit_cost FROM public.waste WHERE drink = 'keg-backdated'",
+      );
+      expect(backdatedWaste.rows[0]?.unit_cost).toBeNull();
+      const backdatedSnapshots = await db.query<{
+        unit_cost: number | null;
+        product_snapshot: unknown;
+      }>(
+        `SELECT s.unit_cost::float8 AS unit_cost, s.product_snapshot
+         FROM public.stock_value_snapshots s
+         JOIN public.audit_events a ON s.dedupe_key = 'audit:' || a.id::text
+         WHERE a.product_id = 'keg-backdated' AND a.event_type = 'tap_barrel'`,
+      );
+      expect(backdatedSnapshots.rows).toHaveLength(1);
+      expect(backdatedSnapshots.rows[0]?.unit_cost).toBeNull();
+      expect(backdatedSnapshots.rows[0]?.product_snapshot).toEqual({});
+
+      await rpc(
+        db,
+        OWNER,
+        `SELECT public.manage_barrel_stock('keg-current', 'tap', 10000) AS result`,
+      );
+      const currentSnapshots = await db.query<{
+        unit_cost: number | null;
+        product_snapshot: { cost?: number };
+      }>(
+        `SELECT s.unit_cost::float8 AS unit_cost, s.product_snapshot
+         FROM public.stock_value_snapshots s
+         JOIN public.audit_events a ON s.dedupe_key = 'audit:' || a.id::text
+         WHERE a.product_id = 'keg-current' AND a.event_type = 'tap_barrel'`,
+      );
+      expect(currentSnapshots.rows).toHaveLength(1);
+      expect(currentSnapshots.rows[0]?.unit_cost).toBeCloseTo(0.06);
+      expect(currentSnapshots.rows[0]?.product_snapshot.cost).toBe(3000);
     });
   });
 });

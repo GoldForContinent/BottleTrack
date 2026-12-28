@@ -228,6 +228,119 @@ export type Database = {
           },
         ]
       }
+      debt_balance_snapshots: {
+        Row: {
+          amount: number
+          bar_id: string
+          created_at: number
+          customer_name: string
+          dedupe_key: string
+          entry_id: number | null
+          id: number
+          snapshot_at: number
+        }
+        Insert: {
+          amount: number
+          bar_id: string
+          created_at: number
+          customer_name: string
+          dedupe_key: string
+          entry_id?: number | null
+          id?: number
+          snapshot_at: number
+        }
+        Update: {
+          amount?: number
+          bar_id?: string
+          created_at?: number
+          customer_name?: string
+          dedupe_key?: string
+          entry_id?: number | null
+          id?: number
+          snapshot_at?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "debt_balance_snapshots_bar_id_fkey"
+            columns: ["bar_id"]
+            isOneToOne: false
+            referencedRelation: "bars"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      debt_entries: {
+        Row: {
+          amount: number
+          bar_id: string
+          customer_name: string
+          history_details: Json | null
+          id: number
+          kind: string
+          legacy_items: Json | null
+          method: string
+          note: string
+          operation_id: string | null
+          sale_id: number | null
+          shift_id: string | null
+          staff: string
+          synced_at: number | null
+          t: number
+          uid: string
+        }
+        Insert: {
+          amount: number
+          bar_id: string
+          customer_name: string
+          history_details?: Json | null
+          id?: number
+          kind: string
+          legacy_items?: Json | null
+          method?: string
+          note?: string
+          operation_id?: string | null
+          sale_id?: number | null
+          shift_id?: string | null
+          staff?: string
+          synced_at?: number | null
+          t: number
+          uid?: string
+        }
+        Update: {
+          amount?: number
+          bar_id?: string
+          customer_name?: string
+          history_details?: Json | null
+          id?: number
+          kind?: string
+          legacy_items?: Json | null
+          method?: string
+          note?: string
+          operation_id?: string | null
+          sale_id?: number | null
+          shift_id?: string | null
+          staff?: string
+          synced_at?: number | null
+          t?: number
+          uid?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "debt_entries_bar_id_fkey"
+            columns: ["bar_id"]
+            isOneToOne: false
+            referencedRelation: "bars"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "debt_entries_sale_id_fkey"
+            columns: ["sale_id"]
+            isOneToOne: false
+            referencedRelation: "sales"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       drinks: {
         Row: {
           bar_id: string
@@ -497,6 +610,32 @@ export type Database = {
             columns: ["bar_id"]
             isOneToOne: false
             referencedRelation: "bars"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      money_entry_details: {
+        Row: {
+          created_at: number
+          entry_id: number
+          frequency: string
+        }
+        Insert: {
+          created_at?: number
+          entry_id: number
+          frequency?: string
+        }
+        Update: {
+          created_at?: number
+          entry_id?: number
+          frequency?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "money_entry_details_entry_id_fkey"
+            columns: ["entry_id"]
+            isOneToOne: true
+            referencedRelation: "money_entries"
             referencedColumns: ["id"]
           },
         ]
@@ -870,6 +1009,53 @@ export type Database = {
           },
         ]
       }
+      stock_value_snapshots: {
+        Row: {
+          bar_id: string
+          created_at: number
+          dedupe_key: string
+          id: number
+          product_id: string
+          product_name: string
+          product_snapshot: Json
+          snapshot_at: number
+          stock_ml: number
+          unit_cost: number | null
+        }
+        Insert: {
+          bar_id: string
+          created_at: number
+          dedupe_key: string
+          id?: number
+          product_id: string
+          product_name?: string
+          product_snapshot?: Json
+          snapshot_at: number
+          stock_ml: number
+          unit_cost?: number | null
+        }
+        Update: {
+          bar_id?: string
+          created_at?: number
+          dedupe_key?: string
+          id?: number
+          product_id?: string
+          product_name?: string
+          product_snapshot?: Json
+          snapshot_at?: number
+          stock_ml?: number
+          unit_cost?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "stock_value_snapshots_bar_id_fkey"
+            columns: ["bar_id"]
+            isOneToOne: false
+            referencedRelation: "bars"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       subscriptions: {
         Row: {
           bar_id: string
@@ -932,24 +1118,36 @@ export type Database = {
       waste: {
         Row: {
           bar_id: string
+          cost_snapshot: Json | null
           drink: string
           id: string
+          note: string
           qty: number
+          reason: string
           t: number
+          unit_cost: number | null
         }
         Insert: {
           bar_id: string
+          cost_snapshot?: Json | null
           drink: string
           id?: string
+          note?: string
           qty: number
+          reason?: string
           t: number
+          unit_cost?: number | null
         }
         Update: {
           bar_id?: string
+          cost_snapshot?: Json | null
           drink?: string
           id?: string
+          note?: string
           qty?: number
+          reason?: string
           t?: number
+          unit_cost?: number | null
         }
         Relationships: [
           {
@@ -966,6 +1164,32 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      get_owner_money_report_source: {
+        Args: {
+          p_as_of: number
+          p_bar_id: string
+          p_from: number
+          p_previous_from: number
+          p_previous_until: number
+          p_until: number
+        }
+        Returns: Json
+      }
+      record_owner_money: {
+        Args: {
+          p_account: string
+          p_amount: number
+          p_category: string
+          p_counter_account?: string | null
+          p_frequency?: string
+          p_note?: string
+          p_occurred_at?: number | null
+          p_operation_id?: string
+          p_shift_id?: string | null
+          p_synced_at?: number | null
+        }
+        Returns: Json
+      }
       append_money_entry: {
         Args: {
           p_bar_id: string

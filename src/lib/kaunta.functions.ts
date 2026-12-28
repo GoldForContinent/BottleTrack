@@ -130,7 +130,7 @@ async function requireBarOwner(db: Db, userId: string) {
 
 /** Owner desk/reports lock after the grace window. Payment creation and
  * payment-info deliberately use requireBarOwner instead so an owner can renew. */
-async function requireOwnerDesk(db: Db, userId: string) {
+export async function requireOwnerDesk(db: Db, userId: string) {
   const result = await requireBarOwner(db, userId);
   await callRpc(db, "assert_owner_subscription_access");
   return result;

@@ -2,8 +2,6 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import {
   Activity,
-  ArrowDownToLine,
-  BookOpen,
   Boxes,
   CircleDollarSign,
   ClipboardCheck,
@@ -33,7 +31,6 @@ import { supabase } from "@/integrations/supabase/client";
 import {
   createManualPaymentRequest,
   getPaymentInfo,
-  getSalesReport,
   regenerateJoinCode,
   renameBar,
   requestStkPayment,
@@ -48,13 +45,11 @@ import {
   getSubscriptionAccess,
   normalizeKenyanPhone,
   productDescription,
-  salePortionLabel,
   stockUnits,
   type SubscriptionPackage,
 } from "@/lib/kaunta.rules";
 import {
   type Dashboard,
-  type Sale,
   closeCounts,
   closeNum,
   Metric,
@@ -64,7 +59,7 @@ import {
 } from "./shared";
 import { runOffline, offlineResultMessage } from "@/lib/kaunta.offline.execution";
 import { VarianceChip } from "./stock";
-import { MoneyStatementPanel } from "./money";
+import { OwnerMoneyPanel } from "./owner-money";
 import { OwnerShiftPanel } from "./owner-shifts";
 import { summarizeShiftActivity } from "@/lib/kaunta.shift-summary";
 
@@ -93,7 +88,6 @@ export function OwnerDesk({
   const updateProfileFn = useServerFn(updateAccountProfile);
   const regenerateCodeFn = useServerFn(regenerateJoinCode);
   const newDayFn = useServerFn(startNewDay);
-  const salesReportFn = useServerFn(getSalesReport);
   const [staffName, setStaffName] = useState("");
   const [staffPhone, setStaffPhone] = useState("");
   const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
@@ -117,13 +111,7 @@ export function OwnerDesk({
   const [barName, setBarName] = useState(data.bar?.name ?? "");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const [reportRows, setReportRows] = useState<Sale[]>([]);
   const [activeSection, setActiveSection] = useState<OwnerSection>("today");
-  const today = new Date();
-  const [dateFrom, setDateFrom] = useState(
-    new Date(today.getTime() - 6 * 86400000).toISOString().slice(0, 10),
-  );
-  const [dateTo, setDateTo] = useState(today.toISOString().slice(0, 10));
 
   const subscriptionAccess =
     data.subscriptionAccess ??
@@ -260,86 +248,6 @@ export function OwnerDesk({
     }
   }
 
-  async function runReport(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (ownerDeskLocked) {
-      setMessage("Owner reports are locked until the subscription is renewed.");
-      return;
-    }
-    setBusy(true);
-    setMessage("");
-    try {
-      const from = new Date(`${dateFrom}T00:00:00`).getTime();
-      const until = new Date(`${dateTo}T23:59:59.999`).getTime();
-      const { sales, truncated } = await salesReportFn({ data: { from, until } });
-      const visible = sales.filter((sale) => !sale.drink.startsWith("_"));
-      setReportRows(visible);
-      setMessage(
-        `Loaded ${visible.length} sale records${
-          truncated
-            ? " — capped at the most recent 4,000; narrow the date range for a complete report"
-            : "."
-        }`,
-      );
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Could not load the report.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function downloadReport() {
-    const rows = reportRows;
-    const lines = [
-      "Time,Product,Portion,Quantity,Amount KES,Payment,Customer,Staff",
-      ...rows.map((sale) =>
-        [
-          new Date(sale.t).toISOString(),
-          data.drinks.find((drink) => drink.id === sale.drink)?.name ?? sale.drink,
-          salePortionLabel(sale, data.drinks),
-          sale.qty,
-          sale.price,
-          sale.pay,
-          sale.who,
-          sale.staff,
-        ]
-          .map((cell) => `"${String(cell).replaceAll('"', '""')}"`)
-          .join(","),
-      ),
-    ];
-    const url = URL.createObjectURL(
-      new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" }),
-    );
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `kaunta-report-${dateFrom}-${dateTo}.csv`;
-    anchor.click();
-    URL.revokeObjectURL(url);
-  }
-
-  const reportTotals = reportRows.reduce(
-    (totals, sale) => {
-      if (sale.pay in totals) totals[sale.pay as "cash" | "mpesa" | "deni"] += sale.price;
-      return totals;
-    },
-    { cash: 0, mpesa: 0, deni: 0 },
-  );
-  const reportFrom = new Date(`${dateFrom}T00:00:00`).getTime();
-  const reportUntil = new Date(`${dateTo}T23:59:59.999`).getTime();
-  const reportReturns = reportRows.filter((sale) => sale.price < 0).length;
-  const reportOwnerTakes = reportRows
-    .filter((sale) => sale.pay === "owner" && sale.price > 0)
-    .reduce((sum, sale) => sum + sale.price, 0);
-  const reportProfit = summarizeSales(reportRows);
-  const reportRestocks = data.restocks.filter(
-    (item) => item.t >= reportFrom && item.t <= reportUntil,
-  ).length;
-  const reportWaste = data.waste.filter(
-    (item) => item.t >= reportFrom && item.t <= reportUntil,
-  ).length;
-  const reportCounts = data.stocktakes.filter(
-    (item) => item.t >= reportFrom && item.t <= reportUntil,
-  ).length;
   const lowStockDrinks = data.drinks.filter((drink) => stockUnits(drink) <= 2);
   const orderedDrinks = [...data.drinks].sort(
     (first, second) => stockUnits(first) - stockUnits(second),
@@ -852,122 +760,14 @@ export function OwnerDesk({
 
       {activeSection === "money" && (
         <div className="owner-pane">
-          {!ownerDeskLocked && <MoneyStatementPanel data={data} />}
+          {!ownerDeskLocked && (
+            <OwnerMoneyPanel
+              data={data}
+              onRefresh={onRefresh}
+              onAddPrices={() => setActiveSection("stock")}
+            />
+          )}
           <div className="content-columns">
-            {!ownerDeskLocked && (
-              <section>
-                <div className="section-block section-first">
-                  <div className="section-head">
-                    <div>
-                      <h2>Seven-day report</h2>
-                      <p>Filter, copy, or download recorded sales</p>
-                    </div>
-                    <BookOpen size={18} />
-                  </div>
-                  <form className="form-grid" onSubmit={runReport}>
-                    <Field label="From">
-                      <Input
-                        type="date"
-                        value={dateFrom}
-                        onChange={(event) => setDateFrom(event.target.value)}
-                      />
-                    </Field>
-                    <Field label="To">
-                      <Input
-                        type="date"
-                        value={dateTo}
-                        onChange={(event) => setDateTo(event.target.value)}
-                      />
-                    </Field>
-                    <div className="wide button-row">
-                      <Button type="submit" variant="outline" disabled={busy}>
-                        <RefreshCw size={14} />
-                        Load report
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        disabled={reportRows.length === 0}
-                        onClick={downloadReport}
-                      >
-                        <ArrowDownToLine size={14} />
-                        Download CSV
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        disabled={reportRows.length === 0}
-                        onClick={() =>
-                          void navigator.clipboard.writeText(
-                            `Kaunta report ${dateFrom} to ${dateTo}\nCash ${formatKes(reportTotals.cash)} · M-Pesa ${formatKes(reportTotals.mpesa)} · Debt ${formatKes(reportTotals.deni)} · Owner takes ${formatKes(reportOwnerTakes)}`,
-                          )
-                        }
-                      >
-                        <Copy size={14} />
-                        Copy totals
-                      </Button>
-                    </div>
-                  </form>
-                  {reportRows.length > 0 && (
-                    <div className="metric-grid mt-3">
-                      <Metric
-                        label="Cash"
-                        value={formatKes(reportTotals.cash)}
-                        note="Selected range"
-                      />
-                      <Metric
-                        label="M-Pesa"
-                        value={formatKes(reportTotals.mpesa)}
-                        note="Selected range"
-                      />
-                      <Metric
-                        label="Debt"
-                        value={formatKes(reportTotals.deni)}
-                        note="Selected range"
-                      />
-                      <Metric
-                        label="Owner takes"
-                        value={formatKes(reportOwnerTakes)}
-                        note="Selected range"
-                      />
-                      <Metric
-                        label="Sales"
-                        value={String(reportRows.filter((sale) => sale.price > 0).length)}
-                        note="Selected range"
-                      />
-                      <Metric
-                        label="Stock cost"
-                        value={formatKes(reportProfit.cost)}
-                        note="Cost of what sold"
-                      />
-                      <Metric
-                        label="Profit"
-                        value={formatKes(reportProfit.profit)}
-                        note={
-                          reportProfit.uncosted > 0
-                            ? `${reportProfit.uncosted} sale${reportProfit.uncosted === 1 ? "" : "s"} missing buying price`
-                            : "Revenue after stock cost"
-                        }
-                      />
-                    </div>
-                  )}
-                  {reportRows.length > 0 && (
-                    <div className="banner-line mt-3">
-                      <BookOpen size={15} />
-                      <span>
-                        From {dateFrom} to {dateTo}:{" "}
-                        {reportRows.filter((sale) => sale.price > 0 && sale.pay !== "owner").length}{" "}
-                        sales, {formatKes(reportTotals.cash + reportTotals.mpesa)} collected,{" "}
-                        {formatKes(reportTotals.deni)} added to customer debt, {reportReturns}{" "}
-                        returns, {reportRestocks} restocks, {reportWaste} stock losses,{" "}
-                        {reportCounts} shelf counts, {formatKes(reportOwnerTakes)} in owner takes,
-                        and {formatKes(reportProfit.profit)} profit after stock cost.
-                      </span>
-                    </div>
-                  )}
-                </div>
-              </section>
-            )}
             <section>
               <div className="section-block section-first">
                 <div className="section-head">

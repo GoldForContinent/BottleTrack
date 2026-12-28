@@ -18,7 +18,8 @@ const migrations = [
       (file) =>
         /^\d{3}_.*\.sql$/.test(file) &&
         file !== "030_owner_money_report.sql" &&
-        file !== "031_owner_money_barrel_cost_guard.sql",
+        file !== "031_owner_money_barrel_cost_guard.sql" &&
+        file !== "032_shift_server_time_guard.sql",
     )
     .sort()
     .map((file) => `sql-migrations/${file}`),
@@ -115,6 +116,7 @@ async function withDatabase(run: (db: PGlite, now: number) => Promise<void>) {
     await db.exec(
       readFileSync(`${ROOT}sql-migrations/031_owner_money_barrel_cost_guard.sql`, "utf8"),
     );
+    await db.exec(readFileSync(`${ROOT}sql-migrations/032_shift_server_time_guard.sql`, "utf8"));
     await run(db, now);
   } finally {
     await db.close();
@@ -140,6 +142,7 @@ describe("Owner Money SQL", () => {
       await db.exec(
         readFileSync(`${ROOT}sql-migrations/031_owner_money_barrel_cost_guard.sql`, "utf8"),
       );
+      await db.exec(readFileSync(`${ROOT}sql-migrations/032_shift_server_time_guard.sql`, "utf8"));
       expect(await countSnapshots()).toEqual(before);
     });
   });
@@ -395,6 +398,64 @@ describe("Owner Money SQL", () => {
       expect(currentSnapshots.rows).toHaveLength(1);
       expect(currentSnapshots.rows[0]?.unit_cost).toBeCloseTo(0.06);
       expect(currentSnapshots.rows[0]?.product_snapshot.cost).toBe(3000);
+    });
+  });
+
+  it("uses server time for future shift opening and closing timestamps", async () => {
+    await withDatabase(async (db, now) => {
+      const clientShiftId = "10000000-0000-4000-8000-000000000002";
+      const future = now + 60_000;
+      const opened = await rpc(
+        db,
+        OWNER,
+        `SELECT public.run_bar_operation($1, 'shift', $2::jsonb) AS result`,
+        [
+          "future-shift-open",
+          JSON.stringify({
+            operationId: "future-shift-open",
+            action: "open",
+            counts: {
+              cash: 0,
+              mpesa: 0,
+              open_float: 0,
+              client_shift_id: clientShiftId,
+            },
+            occurredAt: future,
+          }),
+        ],
+      );
+      expect(opened).toMatchObject({ id: clientShiftId });
+
+      const closed = await rpc(
+        db,
+        OWNER,
+        `SELECT public.run_bar_operation($1, 'shift', $2::jsonb) AS result`,
+        [
+          "future-shift-close",
+          JSON.stringify({
+            operationId: "future-shift-close",
+            action: "close",
+            id: clientShiftId,
+            cash: 0,
+            mpesa: 0,
+            debt: 0,
+            counts: { variance_note: "Future device clock test" },
+            occurredAt: future + 1_000,
+          }),
+        ],
+      );
+      expect(closed).toMatchObject({ id: clientShiftId });
+
+      const shift = await db.query<{ valid: boolean }>(
+        `SELECT (
+          open_at <= (extract(epoch from now()) * 1000)::bigint
+          AND close_at <= (extract(epoch from now()) * 1000)::bigint
+          AND close_at >= open_at
+        ) AS valid
+         FROM public.shifts WHERE id = $1`,
+        [clientShiftId],
+      );
+      expect(shift.rows[0]?.valid).toBe(true);
     });
   });
 });

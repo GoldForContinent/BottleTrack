@@ -158,6 +158,8 @@ export const Route = createFileRoute("/_authenticated/app")({
   component: AppPage,
 });
 
+type NoticeKind = "success" | "error";
+
 const tabItems: { id: Tab; label: string; icon: LucideIcon }[] = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
   { id: "counter", label: "Counter", icon: Beer },
@@ -247,10 +249,18 @@ function AppPage() {
   const [expectedSettled, setExpectedSettled] = useState(false);
   const [noteShown, setNoteShown] = useState(false);
   const showNote = expectedSettled && (closeExpected === null || closeDiffers || noteShown);
-  const [notice, setNotice] = useState("");
+  const [notice, setNoticeState] = useState("");
+  const [noticeKind, setNoticeKind] = useState<NoticeKind>("error");
+  const setNotice = useCallback((message: string, kind: NoticeKind = "error") => {
+    setNoticeState(message);
+    setNoticeKind(kind);
+  }, []);
   const [queueReviewOpen, setQueueReviewOpen] = useState(false);
   const [queueBusy, setQueueBusy] = useState(false);
+  // Sale charging and shift saves have different progress indicators. Sharing
+  // this flag made the counter show its sale spinner during a shift save.
   const [busy, setBusy] = useState(false);
+  const [shiftBusy, setShiftBusy] = useState(false);
   const [saleSaving, setSaleSaving] = useState(false);
   const [lightMode, setLightMode] = useState(false);
   const [chargeConfirmOpen, setChargeConfirmOpen] = useState(false);
@@ -330,7 +340,7 @@ function AppPage() {
     } finally {
       syncInFlightRef.current = false;
     }
-  }, [data.bar, offlineHandlers, queryClient, storageKey]);
+  }, [data.bar, offlineHandlers, queryClient, setNotice, storageKey]);
 
   useEffect(() => {
     let cancelled = false;
@@ -370,7 +380,7 @@ function AppPage() {
       window.removeEventListener("storage", onStorage);
       window.removeEventListener(OFFLINE_QUEUE_EVENT, onQueueChanged);
     };
-  }, [refreshQueue, storageKey, syncQueue]);
+  }, [refreshQueue, setNotice, storageKey, syncQueue]);
 
   // Once a real difference has appeared, keep the explanation field
   // visible until the form closes — it must never vanish mid-edit.
@@ -388,7 +398,10 @@ function AppPage() {
     try {
       await createBarFn({ data: { name } });
       await refresh();
-      setNotice("Your bar is ready with a free 7-day trial. Payments open when the trial ends.");
+      setNotice(
+        "Your bar is ready with a free 7-day trial. Payments open when the trial ends.",
+        "success",
+      );
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Could not set up your bar.");
     } finally {
@@ -631,6 +644,7 @@ function AppPage() {
         profileName={data.profile.full_name}
         busy={busy}
         notice={notice}
+        noticeKind={noticeKind}
         onMakeBar={makeBar}
         onJoinBar={joinBar}
       />
@@ -753,7 +767,7 @@ function AppPage() {
       setNotice("Counted totals differ from the system — add a short explanation.");
       return;
     }
-    setBusy(true);
+    setShiftBusy(true);
     try {
       const operationId = crypto.randomUUID();
       const execution = await runOffline(
@@ -782,7 +796,10 @@ function AppPage() {
       setCloseDebt("");
       if (execution.status === "synced") await refresh();
       else await refreshQueue();
-      setNotice(offlineResultMessage(execution, "Shift closed with the counted till totals."));
+      setNotice(
+        offlineResultMessage(execution, "Shift closed with the counted till totals."),
+        execution.status === "conflict" ? "error" : "success",
+      );
       if (execution.status === "conflict") setQueueReviewOpen(true);
     } catch (error) {
       // The server computes its own expected totals (a sale may have landed
@@ -793,13 +810,13 @@ function AppPage() {
       }
       setNotice(error instanceof Error ? error.message : "Could not close the shift.");
     } finally {
-      setBusy(false);
+      setShiftBusy(false);
     }
   }
 
   async function submitShiftCount() {
     if (!currentShift) return;
-    setBusy(true);
+    setShiftBusy(true);
     setNotice("");
     try {
       const operationId = crypto.randomUUID();
@@ -832,6 +849,7 @@ function AppPage() {
             execution,
             "Count saved. Expected totals will be available after it syncs.",
           ),
+          execution.status === "conflict" ? "error" : "success",
         );
         if (execution.status === "conflict") setQueueReviewOpen(true);
         return;
@@ -854,11 +872,11 @@ function AppPage() {
         till: Number(result.till_restocks ?? 0),
         owner: Number(result.owner_cash ?? 0),
       });
-      setNotice("Count saved. Expected totals are now available for review.");
+      setNotice("Count saved. Expected totals are now available for review.", "success");
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Could not save the count.");
     } finally {
-      setBusy(false);
+      setShiftBusy(false);
     }
   }
 
@@ -871,7 +889,7 @@ function AppPage() {
       setStartShiftOpen(false);
       return;
     }
-    setBusy(true);
+    setShiftBusy(true);
     try {
       const floatAmount = Math.max(0, Number(openFloat) || 0);
       const mpesaAmount = Math.max(0, Number(openMpesa) || 0);
@@ -906,12 +924,13 @@ function AppPage() {
             ? `Shift opened with Cash ${formatKes(floatAmount)} and M-Pesa ${formatKes(mpesaAmount)}.`
             : "Shift opened with a zero opening count.",
         ),
+        execution.status === "conflict" ? "error" : "success",
       );
       if (execution.status === "conflict") setQueueReviewOpen(true);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Could not open the shift.");
     } finally {
-      setBusy(false);
+      setShiftBusy(false);
     }
   }
 
@@ -1242,19 +1261,23 @@ function AppPage() {
                       <Button
                         type="button"
                         variant="outline"
-                        disabled={busy}
+                        disabled={shiftBusy}
+                        aria-busy={shiftBusy}
                         onClick={() => void submitShiftCount()}
                       >
-                        Save count
+                        {shiftBusy ? "Saving count…" : "Save count"}
                       </Button>
                     )}
                     <Button
                       type="submit"
-                      disabled={busy || (role === "staff" && phase2Shift && !staffCountSaved)}
+                      disabled={shiftBusy || (role === "staff" && phase2Shift && !staffCountSaved)}
+                      aria-busy={shiftBusy}
                     >
-                      {role === "staff" && phase2Shift && !staffCountSaved
-                        ? "Save count first"
-                        : "Save handover"}
+                      {shiftBusy
+                        ? "Saving handover…"
+                        : role === "staff" && phase2Shift && !staffCountSaved
+                          ? "Save count first"
+                          : "Save handover"}
                     </Button>
                     <Button
                       type="button"
@@ -1305,18 +1328,31 @@ function AppPage() {
                 </Field>
               </div>
               <DialogFooter>
-                <Button type="button" variant="outline" onClick={() => setStartShiftOpen(false)}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={shiftBusy}
+                  onClick={() => setStartShiftOpen(false)}
+                >
                   Cancel
                 </Button>
-                <Button type="button" onClick={openShift} disabled={busy}>
+                <Button
+                  type="button"
+                  onClick={openShift}
+                  disabled={shiftBusy}
+                  aria-busy={shiftBusy}
+                >
                   <Plus size={14} />
-                  Start shift
+                  {shiftBusy ? "Starting shift…" : "Start shift"}
                 </Button>
               </DialogFooter>
             </DialogContent>
           </Dialog>
           {notice && (
-            <div className="inline-message success mb-4" role="status">
+            <div
+              className={`inline-message${noticeKind === "success" ? " success" : ""} mb-4`}
+              role={noticeKind === "error" ? "alert" : "status"}
+            >
               {notice}
             </div>
           )}
@@ -1508,12 +1544,14 @@ function SetupAccount({
   profileName,
   busy,
   notice,
+  noticeKind,
   onMakeBar,
   onJoinBar,
 }: {
   profileName: string;
   busy: boolean;
   notice: string;
+  noticeKind: NoticeKind;
   onMakeBar: (name: string) => Promise<void>;
   onJoinBar: (code: string, name: string, phone: string) => Promise<void>;
 }) {
@@ -1564,7 +1602,10 @@ function SetupAccount({
                 Your new bar includes a free 7-day trial. Choose a prepaid package after the trial.
               </p>
               {notice && (
-                <p className="inline-message" role="status">
+                <p
+                  className={`inline-message${noticeKind === "success" ? " success" : ""}`}
+                  role={noticeKind === "error" ? "alert" : "status"}
+                >
                   {notice}
                 </p>
               )}
@@ -1613,7 +1654,10 @@ function SetupAccount({
                 to sign in.
               </p>
               {notice && (
-                <p className="inline-message" role="status">
+                <p
+                  className={`inline-message${noticeKind === "success" ? " success" : ""}`}
+                  role={noticeKind === "error" ? "alert" : "status"}
+                >
                   {notice}
                 </p>
               )}

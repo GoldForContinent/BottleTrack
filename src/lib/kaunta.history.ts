@@ -349,6 +349,87 @@ export function historyItemLabel(item: Record<string, unknown>, event: HistoryEv
   return parts.join(" · ");
 }
 
+export type HistoryProductKind = "bottle" | "keg" | "pack" | "food";
+
+const packFieldLabels: Record<string, string> = {
+  name: "product name",
+  unit: "packet, box or bundle name",
+  sub_unit: "piece name",
+  size: "pieces inside",
+  cost: "purchase price per full pack",
+  full_price: "whole-pack price",
+  shot_ml: "single pieces",
+  shot_price: "price per piece",
+  stock: "stock (total pieces)",
+  stock_ml: "stock (total pieces)",
+  sold_ml: "sold (total pieces)",
+  open: "opening stock (pack equivalents)",
+  stock_before: "stock before (total pieces)",
+  stock_after: "stock after (total pieces)",
+  product_type: "product type",
+  low_stock: "low stock threshold",
+  opening: "opening (total pieces)",
+  added: "added (total pieces)",
+  sold: "sold (total pieces)",
+  other: "other movement (total pieces)",
+  closing: "closing (total pieces)",
+};
+
+// These columns belong to bottles, kegs, or food. Pack rows reuse them in the
+// shared drinks table, but they are not meaningful pack settings.
+const packHiddenFields = new Set([
+  "keg",
+  "goods",
+  "cups",
+  "barrels",
+  "barrel_ml",
+  "divisible",
+  "half_price",
+  "quarter_price",
+  "food_mode",
+  "food_unit_cost",
+]);
+
+function normalizedHistoryField(field: string): string {
+  return field.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+}
+
+export function historyProductKindFromSnapshot(value: unknown): HistoryProductKind | null {
+  const snapshot = historyRecord(value);
+  if (Object.keys(snapshot).length === 0) return null;
+  const type = historyText(snapshot["product_type"] ?? snapshot["productType"]);
+  if (type === "bottle" || type === "keg" || type === "pack" || type === "food") return type;
+  if (historyNumber(snapshot["keg"]) === 1) return "keg";
+  if (historyNumber(snapshot["goods"]) === 1) return "pack";
+  const hasProductShape = [
+    "name",
+    "product_name",
+    "size",
+    "unit",
+    "sub_unit",
+    "stock_ml",
+    "full_price",
+    "cost",
+  ].some((key) => key in snapshot);
+  return hasProductShape ? "bottle" : null;
+}
+
+export function historyProductKind(event: HistoryEvent): HistoryProductKind | null {
+  for (const current of historyEvents(event)) {
+    const snapshotKind = historyProductKindFromSnapshot(current.product_snapshot);
+    if (snapshotKind) return snapshotKind;
+    for (const source of [current.metadata, current.new_value, current.details]) {
+      const record = historyRecord(source);
+      if (!["product_type", "productType", "goods", "keg"].some((key) => key in record)) {
+        continue;
+      }
+      const kind = historyProductKindFromSnapshot(record);
+      if (kind) return kind;
+    }
+  }
+  return null;
+}
+
 const fieldLabels: Record<string, string> = {
   name: "name",
   size: "size",
@@ -378,7 +459,13 @@ const fieldLabels: Record<string, string> = {
   customer: "customer",
 };
 
-export function historyFieldLabel(field: string): string {
+export function historyFieldIsRelevant(field: string, kind?: HistoryProductKind | null): boolean {
+  return kind !== "pack" || !packHiddenFields.has(normalizedHistoryField(field));
+}
+
+export function historyFieldLabel(field: string, kind?: HistoryProductKind | null): string {
+  const normalized = normalizedHistoryField(field);
+  if (kind === "pack" && packFieldLabels[normalized]) return packFieldLabels[normalized];
   return (
     fieldLabels[field] ??
     field
@@ -390,11 +477,16 @@ export function historyFieldLabel(field: string): string {
 
 export function historyChangedFields(event: HistoryEvent): string[] {
   const fields = new Set<string>();
+  const kind = historyProductKind(event);
   for (const current of historyEvents(event)) {
-    if (current.event_type === "product_updated" && current.field) {
-      fields.add(historyFieldLabel(current.field));
+    if (
+      current.event_type === "product_updated" &&
+      current.field &&
+      historyFieldIsRelevant(current.field, kind)
+    ) {
+      fields.add(historyFieldLabel(current.field, kind));
     }
-    if (current.event_type === "stock_changed") fields.add("stock");
+    if (current.event_type === "stock_changed") fields.add(historyFieldLabel("stock", kind));
   }
   return [...fields];
 }

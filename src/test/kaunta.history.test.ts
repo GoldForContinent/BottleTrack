@@ -3,8 +3,11 @@ import { describe, expect, it } from "vitest";
 import {
   NOT_RECORDED,
   historyEventsToCsv,
+  historyFieldIsRelevant,
+  historyFieldLabel,
   historyGroups,
   historyLateSync,
+  historyProductKindFromSnapshot,
   historyLedgerDetails,
   historySentence,
   type HistoryEvent,
@@ -112,6 +115,42 @@ describe("consolidated History presentation", () => {
     expect(historySentence(sale)).toContain("KES 100");
     expect(historySentence(sale)).toContain("M-Pesa");
     expect(historySentence(sale)).toContain("Amina");
+  });
+
+  it("uses pack terminology without changing bottle or keg labels", () => {
+    const pack = {
+      product_type: "pack",
+      goods: 1,
+      keg: 0,
+      unit: "Matches packet",
+      sub_unit: "Match box",
+      size: 8,
+      shot_ml: 1,
+      shot_price: 5,
+      stock_ml: 50,
+      barrels: 0,
+      barrel_ml: 50000,
+    };
+    expect(historyProductKindFromSnapshot(pack)).toBe("pack");
+    expect(historyProductKindFromSnapshot({ goods: 1, unit: "packet", sub_unit: "box" })).toBe(
+      "pack",
+    );
+    expect(historyFieldLabel("shot_ml", "pack")).toBe("single pieces");
+    expect(historyFieldLabel("shotMl", "pack")).toBe("single pieces");
+    expect(historyFieldLabel("shot_price", "pack")).toBe("price per piece");
+    expect(historyFieldLabel("size", "pack")).toBe("pieces inside");
+    expect(historyFieldLabel("cost", "pack")).toBe("purchase price per full pack");
+    expect(historyFieldLabel("stock_ml", "pack")).toBe("stock (total pieces)");
+    expect(historyFieldIsRelevant("barrels", "pack")).toBe(false);
+    expect(historyFieldIsRelevant("barrel_ml", "pack")).toBe(false);
+    expect(historyFieldIsRelevant("food_mode", "pack")).toBe(false);
+    expect(historyFieldLabel("shot_ml")).toBe("shot size");
+    expect(historyFieldLabel("shotMl")).toBe("shot ml");
+    expect(historyFieldLabel("shot_price")).toBe("shot price");
+    expect(historyFieldLabel("barrels")).toBe("barrel count");
+    expect(historyFieldLabel("stock_ml")).toBe("stock (ml)");
+    expect(historyProductKindFromSnapshot({ product_type: "keg", keg: 1 })).toBe("keg");
+    expect(historyProductKindFromSnapshot({ product_type: "food", unit: "kg" })).toBe("food");
   });
 
   it("preserves recorded late-sync and write-time ledger details", () => {

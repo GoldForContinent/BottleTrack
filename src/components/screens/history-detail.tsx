@@ -21,6 +21,7 @@ import {
   historyChangedFields,
   historyCustomer,
   historyEvents,
+  historyFieldIsRelevant,
   historyFieldLabel,
   historyItemRows,
   historyItemLabel,
@@ -32,12 +33,16 @@ import {
   historyNumberText,
   historyPayment,
   historyProduct,
+  historyProductKind,
+  historyProductKindFromSnapshot,
   historyRecord,
   historyRole,
   historySentence,
   historyText,
   historyValue,
   type HistoryEvent,
+  type HistoryProductKind,
+  type HistoryProductSnapshot,
   type HistoryResult,
   type HistoryShiftDetail,
   type HistorySnapshot,
@@ -65,16 +70,37 @@ const internalDetailFields = new Set([
   "eventtype",
 ]);
 
+function normalizedDetailField(field: string): string {
+  return field.replace(/[^a-z0-9]/gi, "").toLowerCase();
+}
+
 function isInternalDetailField(field: string): boolean {
-  return internalDetailFields.has(field.replace(/[^a-z0-9]/gi, "").toLowerCase());
+  return internalDetailFields.has(normalizedDetailField(field));
 }
 
-function visibleDetailEntries(value: Record<string, unknown>) {
-  return Object.entries(value).filter(([key]) => !isInternalDetailField(key));
+function visibleDetailEntries(
+  value: Record<string, unknown>,
+  kind: HistoryProductKind | null = null,
+) {
+  return Object.entries(value).filter(
+    ([key]) => !isInternalDetailField(key) && historyFieldIsRelevant(key, kind),
+  );
 }
 
-function displayValue(value: unknown): string {
+function displayValue(value: unknown, field = "", kind: HistoryProductKind | null = null): string {
   if (value === null || value === undefined || value === "") return NOT_RECORDED;
+  if (kind === "pack" && field) {
+    const normalized = normalizedDetailField(field);
+    if (normalized === "shotml") {
+      const number = historyNumber(value);
+      if (number === 1) return "Yes";
+      if (number === 0) return "No";
+    }
+    if (normalized === "producttype") {
+      const type = historyText(value);
+      return type ? `${type.charAt(0).toUpperCase()}${type.slice(1)}` : NOT_RECORDED;
+    }
+  }
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (typeof value === "number") return value.toLocaleString("en-KE");
   if (typeof value === "string") return value;
@@ -100,8 +126,18 @@ function DetailRow({ label, children }: { label: string; children: ReactNode }) 
   );
 }
 
-function ValueRow({ label, value }: { label: string; value: unknown }) {
-  return <DetailRow label={label}>{displayValue(value)}</DetailRow>;
+function ValueRow({
+  label,
+  value,
+  field = "",
+  kind = null,
+}: {
+  label: string;
+  value: unknown;
+  field?: string;
+  kind?: HistoryProductKind | null;
+}) {
+  return <DetailRow label={label}>{displayValue(value, field, kind)}</DetailRow>;
 }
 
 function RecordedValue({ value }: { value: unknown }) {
@@ -176,7 +212,10 @@ function firstValue(events: HistoryEvent[], keys: string[]): unknown {
   return undefined;
 }
 
-function changeRows(events: HistoryEvent[]): Array<{
+function changeRows(
+  events: HistoryEvent[],
+  kind: HistoryProductKind | null = null,
+): Array<{
   key: string;
   label: string;
   before: unknown;
@@ -190,20 +229,23 @@ function changeRows(events: HistoryEvent[]): Array<{
     if (
       event.field &&
       !isInternalDetailField(event.field) &&
+      historyFieldIsRelevant(event.field, kind) &&
       event.field !== "product" &&
       Object.keys(oldValue).length === 0 &&
       Object.keys(newValue).length === 0
     ) {
-      fields.set(event.field, historyFieldLabel(event.field));
+      fields.set(event.field, historyFieldLabel(event.field, kind));
     }
     for (const source of [oldValue, newValue]) {
       for (const key of Object.keys(source)) {
-        if (!isInternalDetailField(key)) fields.set(key, historyFieldLabel(key));
+        if (!isInternalDetailField(key) && historyFieldIsRelevant(key, kind)) {
+          fields.set(key, historyFieldLabel(key, kind));
+        }
       }
     }
   }
   return [...fields.entries()]
-    .filter(([key]) => !isInternalDetailField(key))
+    .filter(([key]) => !isInternalDetailField(key) && historyFieldIsRelevant(key, kind))
     .map(([key, label]) => {
       let before: unknown;
       let after: unknown;
@@ -231,8 +273,14 @@ function changeRows(events: HistoryEvent[]): Array<{
     });
 }
 
-function ProductChanges({ events }: { events: HistoryEvent[] }) {
-  const rows = changeRows(events);
+function ProductChanges({
+  events,
+  kind = null,
+}: {
+  events: HistoryEvent[];
+  kind?: HistoryProductKind | null;
+}) {
+  const rows = changeRows(events, kind);
   const snapshots = [
     ...new Map(
       events
@@ -258,24 +306,62 @@ function ProductChanges({ events }: { events: HistoryEvent[] }) {
           {rows.map((row) => (
             <div className="history-change-row" role="row" key={row.key}>
               <strong role="cell">{row.label}</strong>
-              <span role="cell">{displayValue(row.before)}</span>
-              <span role="cell">{displayValue(row.after)}</span>
+              <span role="cell">{displayValue(row.before, row.key, kind)}</span>
+              <span role="cell">{displayValue(row.after, row.key, kind)}</span>
             </div>
           ))}
         </div>
       )}
-      {snapshots.map((snapshot, index) => (
-        <dl className="history-detail-grid" key={index}>
-          {visibleDetailEntries(snapshot).map(([key, value]) => (
-            <ValueRow key={key} label={historyFieldLabel(key)} value={value} />
-          ))}
-        </dl>
-      ))}
+      {snapshots.map((snapshot, index) => {
+        const snapshotKind = historyProductKindFromSnapshot(snapshot) ?? kind;
+        return (
+          <dl className="history-detail-grid" key={index}>
+            {visibleDetailEntries(snapshot, snapshotKind).map(([key, value]) => (
+              <ValueRow
+                key={key}
+                label={historyFieldLabel(key, snapshotKind)}
+                value={value}
+                field={key}
+                kind={snapshotKind}
+              />
+            ))}
+          </dl>
+        );
+      })}
     </Section>
   );
 }
 
+function productStockUnit(
+  value: unknown,
+  kind: HistoryProductKind | null = historyProductKindFromSnapshot(value),
+): string | null {
+  const snapshot = historyRecord(value);
+  if (kind === "pack") return "total pieces";
+  if (kind === "food") {
+    if (snapshot["food_mode"] === "weight" || snapshot["unit"] === "kg") return "kg";
+    if (snapshot["food_mode"] === "portion" || snapshot["unit"] === "portion") {
+      return "full portions";
+    }
+    return null;
+  }
+  return "ml";
+}
+
+function stockRowLabel(label: string, unit: string | null): string {
+  return unit ? `${label} (${unit})` : label;
+}
+
+function snapshotUnit(
+  product: HistoryProductSnapshot,
+  fallbackKind: HistoryProductKind | null,
+): string | null {
+  const snapshot = historyRecord(product.productSnapshot);
+  return productStockUnit(snapshot, historyProductKindFromSnapshot(snapshot) ?? fallbackKind);
+}
+
 function ShiftDetails({ event, result }: { event: HistoryEvent; result: HistoryResult }) {
+  const productKind = historyProductKind(event);
   const shiftIds = new Set(
     historyEvents(event)
       .map((entry) => entry.shift_id)
@@ -304,19 +390,25 @@ function ShiftDetails({ event, result }: { event: HistoryEvent; result: HistoryR
           key={snapshot.shiftId + snapshot.phase}
         >
           <div className="history-snapshot-list">
-            {snapshot.products.map((product) => (
-              <div className="history-snapshot-product" key={product.productId}>
-                <strong>{product.productName || product.productId || NOT_RECORDED}</strong>
-                <dl className="history-detail-grid">
-                  <ValueRow label="Current recorded stock (ml)" value={product.stockMl} />
-                  <ValueRow label="Opening (ml)" value={product.opening} />
-                  <ValueRow label="Added (ml)" value={product.added} />
-                  <ValueRow label="Sold (ml)" value={product.sold} />
-                  <ValueRow label="Other movement (ml)" value={product.other} />
-                  <ValueRow label="Closing (ml)" value={product.closing} />
-                </dl>
-              </div>
-            ))}
+            {snapshot.products.map((product) => {
+              const unit = snapshotUnit(product, productKind);
+              return (
+                <div className="history-snapshot-product" key={product.productId}>
+                  <strong>{product.productName || product.productId || NOT_RECORDED}</strong>
+                  <dl className="history-detail-grid">
+                    <ValueRow
+                      label={stockRowLabel("Current recorded stock", unit)}
+                      value={product.stockMl}
+                    />
+                    <ValueRow label={stockRowLabel("Opening", unit)} value={product.opening} />
+                    <ValueRow label={stockRowLabel("Added", unit)} value={product.added} />
+                    <ValueRow label={stockRowLabel("Sold", unit)} value={product.sold} />
+                    <ValueRow label={stockRowLabel("Other movement", unit)} value={product.other} />
+                    <ValueRow label={stockRowLabel("Closing", unit)} value={product.closing} />
+                  </dl>
+                </div>
+              );
+            })}
           </div>
         </Section>
       ))}
@@ -334,6 +426,11 @@ export function HistoryDetailContent({
   action?: ReactNode;
 }) {
   const events = historyEvents(event);
+  const productKind = historyProductKind(event);
+  const productSnapshot = events
+    .map((entry) => historyRecord(entry.product_snapshot))
+    .find((snapshot) => Object.keys(snapshot).length > 0);
+  const stockUnit = productStockUnit(productSnapshot, productKind);
   const items = historyItemRows(event).map((item) => historyItemLabel(item, event));
   const quantity = items.length
     ? items.join(", ")
@@ -344,10 +441,17 @@ export function HistoryDetailContent({
   const quantityDelta = firstValue(events, ["quantity_delta"]);
   const deltaNumber = historyNumber(quantityDelta);
   const quantityLabel = historyText(firstValue(events, ["quantity_label"]));
+  // The audit writer stores a complete label, including its sign. Pack labels
+  // can describe packs plus loose pieces, so their leading number need not be
+  // the internal piece delta. Only prepend a delta when the label is missing
+  // its numeric quantity (for example, an older unit-only label).
+  const hasFormattedQuantity = /^[+-]?\d/.test(quantityLabel.trim());
   const quantityChange =
     deltaNumber === null
       ? NOT_RECORDED
-      : `${historyNumberText(deltaNumber)}${quantityLabel ? ` ${quantityLabel}` : ""}`;
+      : hasFormattedQuantity
+        ? quantityLabel
+        : `${historyNumberText(deltaNumber)}${quantityLabel ? ` ${quantityLabel}` : ""}`;
   const lateSync = historyLateSync(event);
   const fields = historyChangedFields(event).filter((field) => !isInternalDetailField(field));
   const productRows = events.filter((entry) =>
@@ -361,8 +465,14 @@ export function HistoryDetailContent({
         <ValueRow label="Product" value={historyProduct(event) || NOT_RECORDED} />
         <ValueRow label="Quantity" value={quantity || NOT_RECORDED} />
         <ValueRow label="Quantity change" value={quantityChange} />
-        <ValueRow label="Stock before (ml)" value={historyNumberText(stockBefore)} />
-        <ValueRow label="Stock after (ml)" value={historyNumberText(stockAfter)} />
+        <ValueRow
+          label={stockRowLabel("Stock before", stockUnit)}
+          value={historyNumberText(stockBefore)}
+        />
+        <ValueRow
+          label={stockRowLabel("Stock after", stockUnit)}
+          value={historyNumberText(stockAfter)}
+        />
         <ValueRow label="Amount" value={historyMoney(historyAmount(event))} />
         <ValueRow label="Payment" value={historyPayment(event)} />
         <ValueRow label="Customer" value={historyCustomer(event) || NOT_RECORDED} />
@@ -377,7 +487,7 @@ export function HistoryDetailContent({
           value={lateSync === null ? NOT_RECORDED : lateSync ? "Yes" : "No"}
         />
       </dl>
-      {showProductChanges && <ProductChanges events={events} />}
+      {showProductChanges && <ProductChanges events={events} kind={productKind} />}
       <LedgerDetails event={event} events={events} />
       <ShiftDetails event={event} result={result} />
       {action && <div className="history-detail-action">{action}</div>}

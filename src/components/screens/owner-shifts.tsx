@@ -29,7 +29,12 @@ export function OwnerShiftPanel({
   const [mpesa, setMpesa] = useState("");
   const [debt, setDebt] = useState("");
   const [note, setNote] = useState("");
-  const [message, setMessage] = useState("");
+  const [message, setMessageState] = useState("");
+  const [messageKind, setMessageKind] = useState<"success" | "error">("error");
+  function setMessage(text: string, kind: "success" | "error" = "error") {
+    setMessageState(text);
+    setMessageKind(kind);
+  }
   const [busy, setBusy] = useState(false);
   const openShifts = data.shifts.filter((shift) => shift.close_at === null);
   const selected = openShifts.find((shift) => shift.id === selectedId) ?? null;
@@ -96,7 +101,10 @@ export function OwnerShiftPanel({
       );
       setSelectedId(null);
       setExpected(null);
-      setMessage(offlineResultMessage(execution, "Shift handover saved."));
+      setMessage(
+        offlineResultMessage(execution, "Shift handover saved."),
+        execution.status === "conflict" ? "error" : "success",
+      );
       if (execution.status === "synced") await onRefresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not close this shift.");
@@ -175,7 +183,10 @@ export function OwnerShiftPanel({
             <Input value={note} maxLength={300} onChange={(event) => setNote(event.target.value)} />
           </Field>
           {message && (
-            <p className="inline-message wide" role="status">
+            <p
+              className={`inline-message wide${messageKind === "success" ? " success" : ""}`}
+              role={messageKind === "error" ? "alert" : "status"}
+            >
               {message}
             </p>
           )}
@@ -190,7 +201,10 @@ export function OwnerShiftPanel({
         </form>
       )}
       {!selected && message && (
-        <p className="inline-message" role="status">
+        <p
+          className={`inline-message${messageKind === "success" ? " success" : ""}`}
+          role={messageKind === "error" ? "alert" : "status"}
+        >
           {message}
         </p>
       )}

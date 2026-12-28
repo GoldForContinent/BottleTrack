@@ -278,19 +278,30 @@ function AppPage() {
     const timer = setTimeout(() => setSaleCard(null), 2600);
     return () => clearTimeout(timer);
   }, [saleCard]);
-  // Carry-over made physical: suggest the last shift's counted cash as this
-  // shift's opening float. The operator still confirms (or corrects) it once
-  // before Start shift — nothing is recorded without that confirmation.
-  const floatSuggestedRef = useRef(false);
+  // Carry-over made physical: when a new handover is opened, suggest its
+  // counted Cash and M-Pesa. The operator still confirms or corrects both
+  // figures before Start shift — nothing is recorded without confirmation.
+  // Keying by handover lets later shifts refresh the suggestion while
+  // cancelling and reopening the same handover preserves the user's edits.
+  const suggestedHandoverRef = useRef<string | null>(null);
   useEffect(() => {
-    if (floatSuggestedRef.current || openFloat !== "" || openMpesa !== "") return;
+    if (!startShiftOpen) return;
     const handover = data.handover;
-    if (handover) {
-      floatSuggestedRef.current = true;
-      setOpenFloat(handover.close_cash === null ? "" : String(handover.close_cash));
-      setOpenMpesa(handover.close_mpesa === null ? "" : String(handover.close_mpesa));
-    }
-  }, [data.handover, openFloat, openMpesa]);
+    if (!handover) return;
+    const suggestionKey = `${data.user.id}:${data.bar?.id ?? ""}:${handover.id}`;
+    if (suggestedHandoverRef.current === suggestionKey) return;
+    suggestedHandoverRef.current = suggestionKey;
+    setOpenFloat(
+      handover.close_cash === null || handover.close_cash === undefined
+        ? ""
+        : String(handover.close_cash),
+    );
+    setOpenMpesa(
+      handover.close_mpesa === null || handover.close_mpesa === undefined
+        ? ""
+        : String(handover.close_mpesa),
+    );
+  }, [data.bar?.id, data.handover, data.user.id, startShiftOpen]);
 
   const storageKey = offlineStorageKey(data);
 

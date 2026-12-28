@@ -20,6 +20,10 @@ const MIGRATION_2 = readFileSync(
   fileURLToPath(new URL("../../sql-migrations/013_money_phase2.sql", import.meta.url)),
   "utf8",
 );
+const MIGRATION_3 = readFileSync(
+  fileURLToPath(new URL("../../sql-migrations/033_legacy_opening_mpesa.sql", import.meta.url)),
+  "utf8",
+);
 
 async function withDatabase(run: (db: PGlite) => Promise<void>) {
   const db = new PGlite();
@@ -27,6 +31,21 @@ async function withDatabase(run: (db: PGlite) => Promise<void>) {
     await db.exec(FIXTURE);
     await db.exec(MIGRATION_1);
     await db.exec(MIGRATION_2);
+    await run(db);
+  } finally {
+    await db.close();
+  }
+}
+
+async function withLegacyOpeningDatabase(run: (db: PGlite) => Promise<void>) {
+  const db = new PGlite();
+  try {
+    await db.exec(FIXTURE);
+    // The production schema generates shift IDs; the compact fixture does not.
+    await db.exec("ALTER TABLE public.shifts ALTER COLUMN id SET DEFAULT gen_random_uuid()::text");
+    await db.exec(MIGRATION_1);
+    await db.exec(MIGRATION_2);
+    await db.exec(MIGRATION_3);
     await run(db);
   } finally {
     await db.close();
@@ -591,6 +610,60 @@ describe("money ledger phase 2", () => {
       );
       expect(result.rows[0]).toEqual({ sales: 1, entries: 0 });
       expect(base).toBeGreaterThan(1);
+    });
+  }, 30_000);
+
+  it("carries counted M-Pesa into a legacy opening shift without sales", async () => {
+    await withLegacyOpeningDatabase(async (db) => {
+      const now = Date.now();
+      await db.query(
+        `INSERT INTO public.shifts
+          (id, bar_id, user_id, user_name, open_at, close_at, open_float,
+           close_cash, close_mpesa, close_deni, close_counts)
+         VALUES ('previous-legacy', 'bar-a', $1, 'Staff A', $2, $3, 1970, 370, 1000, 0,
+           '{"expected_cash":370,"expected_mpesa":1000}'::jsonb)`,
+        [STAFF, now - 20_000, now - 10_000],
+      );
+
+      const handover = await rpc(db, STAFF, "SELECT public.get_bar_handover() AS result");
+      const countedCash = Number(handover["close_cash"]);
+      const countedMpesa = Number(handover["close_mpesa"]);
+      expect({ countedCash, countedMpesa }).toEqual({ countedCash: 370, countedMpesa: 1000 });
+
+      const opened = await rpc(
+        db,
+        STAFF,
+        "SELECT public.record_shift('open', '', $1::jsonb, 0, 0, 0) AS result",
+        [
+          JSON.stringify({
+            open_float: countedCash,
+            cash: countedCash,
+            mpesa: countedMpesa,
+          }),
+        ],
+      );
+      const shiftId = String(opened["id"]);
+      const opening = await db.query<{
+        open_float: number;
+        open_cash: number | null;
+        open_mpesa: number | null;
+      }>("SELECT open_float, open_cash, open_mpesa FROM public.shifts WHERE id = $1", [shiftId]);
+      expect(opening.rows[0]).toEqual({ open_float: 370, open_cash: null, open_mpesa: 1000 });
+
+      const expected = await rpc(db, OWNER, "SELECT public.shift_expected_totals($1) AS result", [
+        shiftId,
+      ]);
+      expect(expected).toMatchObject({
+        expected_cash: 370,
+        expected_mpesa: 1000,
+        open_mpesa: 1000,
+        phase2: false,
+      });
+      const sales = await db.query<{ count: number }>(
+        "SELECT count(*)::int AS count FROM public.sales WHERE t >= $1",
+        [now],
+      );
+      expect(sales.rows[0]?.count).toBe(0);
     });
   }, 30_000);
 });

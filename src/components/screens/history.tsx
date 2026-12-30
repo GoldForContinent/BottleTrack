@@ -62,7 +62,7 @@ function downloadCsv(csv: string, day: string) {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = `mykaunta-history-${day}.csv`;
+  anchor.download = `kaunta-history-${day}.csv`;
   anchor.click();
   URL.revokeObjectURL(url);
 }

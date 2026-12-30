@@ -37,7 +37,7 @@ function downloadCsv(csv: string) {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = `mykaunta-audit-${nairobiToday()}.csv`;
+  anchor.download = `kaunta-audit-${nairobiToday()}.csv`;
   anchor.click();
   URL.revokeObjectURL(url);
 }

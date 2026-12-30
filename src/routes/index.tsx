@@ -20,13 +20,13 @@ import { PREPAID_PACKAGES, formatKes } from "@/lib/kaunta.rules";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Kaunta — Sales, stock, and debt for your bar" },
+      { title: "MyKaunta — Sales, stock, and debt for your bar" },
       {
         name: "description",
         content:
           "Record every sale, track stock and customer debt, and keep the bar ledger moving when the connection drops.",
       },
-      { property: "og:title", content: "Kaunta — Sales, stock, and debt for your bar" },
+      { property: "og:title", content: "MyKaunta — Sales, stock, and debt for your bar" },
       {
         property: "og:description",
         content: "A dependable bar ledger for sales, stock, debt, and shifts.",
@@ -158,7 +158,7 @@ function HomePage() {
             <BarChart3 size={21} strokeWidth={2.2} />
           </span>
           <span>
-            <span className="brand-name">Kaunta</span>
+            <span className="brand-name">MyKaunta</span>
             <span className="brand-caption">The bar ledger</span>
           </span>
         </div>
@@ -168,7 +168,7 @@ function HomePage() {
           </span>
           {installPrompt && (
             <Button variant="outline" size="sm" onClick={installApp}>
-              Install Kaunta
+              Install MyKaunta
             </Button>
           )}
         </div>
@@ -182,7 +182,7 @@ function HomePage() {
             Keep cash, M-Pesa, customer debt, and stock in one clear place. Your team can keep
             serving; you can see what happened from anywhere.
           </p>
-          <div className="feature-list" aria-label="Kaunta ledger areas">
+          <div className="feature-list" aria-label="MyKaunta ledger areas">
             <div className="feature-line">
               <Check size={16} />
               <span>Cash, M-Pesa, debt, and owner takes</span>

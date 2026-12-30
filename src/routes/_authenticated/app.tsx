@@ -139,12 +139,12 @@ const dashboardQuery = queryOptions({
 export const Route = createFileRoute("/_authenticated/app")({
   head: () => ({
     meta: [
-      { title: "Kaunta Counter — Bar ledger" },
+      { title: "MyKaunta Counter — Bar ledger" },
       {
         name: "description",
         content: "Record bar sales, track stock, manage customer debt, and review shifts.",
       },
-      { property: "og:title", content: "Kaunta Counter — Bar ledger" },
+      { property: "og:title", content: "MyKaunta Counter — Bar ledger" },
       {
         property: "og:description",
         content: "Record bar sales, track stock, manage customer debt, and review shifts.",
@@ -632,7 +632,7 @@ function AppPage() {
     return (
       <main className="page-shell app-workspace app-workspace-single">
         <section className="section-block">
-          <p className="eyebrow">Kaunta Systems</p>
+          <p className="eyebrow">MyKaunta Systems</p>
           <h1 className="display-title">Operator access</h1>
           <p className="lead-copy">This account manages every bar in the systems console.</p>
           <div className="button-row mt-6">
@@ -678,7 +678,7 @@ function AppPage() {
       : null);
   const subscriptionStatus = subscriptionAccess?.status ?? "suspended";
   const visibleTabs = role === "owner" ? tabItems : tabItems.filter((item) => item.id !== "owner");
-  const initials = (data.profile.full_name || data.user.email || "Kaunta")
+  const initials = (data.profile.full_name || data.user.email || "MyKaunta")
     .split(/\s+/)
     .map((word) => word[0] ?? "")
     .slice(0, 2)
@@ -955,7 +955,7 @@ function AppPage() {
           <span className="brand-stamp">
             <Beer size={16} />
           </span>
-          <span className="brand-name">Kaunta</span>
+          <span className="brand-name">MyKaunta</span>
           <span className="topbar-bar" title={data.bar.name}>
             {data.bar.name}
           </span>
@@ -1584,7 +1584,7 @@ function SetupAccount({
           <Beer size={20} />
         </span>
         <span>
-          <span className="brand-name">Kaunta</span>
+          <span className="brand-name">MyKaunta</span>
           <span className="brand-caption">Account setup</span>
         </span>
       </div>

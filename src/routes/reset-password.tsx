@@ -8,12 +8,15 @@ import { supabase } from "@/integrations/supabase/client";
 export const Route = createFileRoute("/reset-password")({
   head: () => ({
     meta: [
-      { title: "Reset your Kaunta password" },
-      { name: "description", content: "Choose a new password for your Kaunta bar ledger account." },
-      { property: "og:title", content: "Reset your Kaunta password" },
+      { title: "Reset your MyKaunta password" },
+      {
+        name: "description",
+        content: "Choose a new password for your MyKaunta bar ledger account.",
+      },
+      { property: "og:title", content: "Reset your MyKaunta password" },
       {
         property: "og:description",
-        content: "Choose a new password for your Kaunta bar ledger account.",
+        content: "Choose a new password for your MyKaunta bar ledger account.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -57,7 +60,7 @@ function ResetPasswordPage() {
           <CheckCircle2 size={19} />
         </span>
         <span>
-          <span className="brand-name">Kaunta</span>
+          <span className="brand-name">MyKaunta</span>
           <span className="brand-caption">Password reset</span>
         </span>
       </div>

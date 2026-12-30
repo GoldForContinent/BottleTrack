@@ -1,4 +1,4 @@
-# Kaunta
+# MyKaunta
 
 A bar inventory and sales ledger for Kenyan bars: counter sales (bottles, kegs, portions), stock and waste tracking, customer debt, staff shifts, and M-Pesa subscription billing — with an offline outbox so the counter keeps working when the connection drops.
 

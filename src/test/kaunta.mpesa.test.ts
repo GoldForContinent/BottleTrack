@@ -6,7 +6,7 @@ const input = {
   phone: "254712345678",
   amount: 35,
   account: "bar-a",
-  description: "Kaunta 1-day prepaid package",
+  description: "MyKaunta 1-day prepaid package",
 };
 
 function json(body: unknown, status = 200) {

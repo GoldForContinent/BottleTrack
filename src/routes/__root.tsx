@@ -80,10 +80,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { name: "theme-color", content: "#18211b" },
-      { title: "Kaunta — Bar Ledger" },
+      { title: "MyKaunta — Bar Ledger" },
       { name: "description", content: "A reliable sales, stock, and debt ledger for busy bars." },
-      { name: "author", content: "Kaunta" },
-      { property: "og:title", content: "Kaunta — Bar Ledger" },
+      { name: "author", content: "MyKaunta" },
+      { property: "og:title", content: "MyKaunta — Bar Ledger" },
       {
         property: "og:description",
         content: "A reliable sales, stock, and debt ledger for busy bars.",

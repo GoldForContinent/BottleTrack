@@ -54,7 +54,7 @@ function drink(overrides: Partial<DrinkRow> = {}): DrinkRow {
   };
 }
 
-describe("Kaunta prepaid subscription rules", () => {
+describe("MyKaunta prepaid subscription rules", () => {
   const end = 20 * DAY_MS;
 
   it("publishes the same five prepaid package prices as the server catalog", () => {
@@ -263,7 +263,7 @@ describe("Portion options", () => {
   });
 });
 
-describe("Kaunta offline sales", () => {
+describe("MyKaunta offline sales", () => {
   it("removes only acknowledged sales and preserves new sales added during sync", () => {
     const sale = (operationId: string): PendingSale => ({
       drinkId: "tusker",

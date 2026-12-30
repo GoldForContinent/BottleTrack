@@ -104,7 +104,7 @@ export async function loadOwnerMoneyReport(
 }
 
 function fileStem(report: OwnerMoneyReport): string {
-  return `kaunta-money-${nairobiDayKey(report.from)}-${nairobiDayKey(report.until - 1)}`;
+  return `mykaunta-money-${nairobiDayKey(report.from)}-${nairobiDayKey(report.until - 1)}`;
 }
 
 export const recordOwnerMoney = createServerFn({ method: "POST" })

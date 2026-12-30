@@ -1743,7 +1743,7 @@ export const requestStkPayment = createServerFn({ method: "POST" })
         phone,
         amount,
         account: bar.slug,
-        description: `Kaunta ${days}-day prepaid package`,
+        description: `MyKaunta ${days}-day prepaid package`,
       });
     } catch (error) {
       const ambiguous = !(error instanceof StkPushError) || error.ambiguous;

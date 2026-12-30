@@ -26,7 +26,7 @@ function nextKey(): string {
   return `kaunta:outbox:test-${keySequence}`;
 }
 
-describe("Kaunta offline outbox (IndexedDB)", () => {
+describe("MyKaunta offline outbox (IndexedDB)", () => {
   it("round-trips appended sales through IndexedDB", async () => {
     const key = nextKey();
     await appendOutbox(key, [sale("op-1"), sale("op-2")]);

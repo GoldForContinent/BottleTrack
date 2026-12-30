@@ -66,6 +66,10 @@ const nativeIdempotentTypes = new Set<OfflineOperationType>([
   "owner_cash_take",
   "debt",
   "money",
+  "food_product_save",
+  "food_batch_create",
+  "food_batch_finish",
+  "food_meal",
 ]);
 
 function isMissingReceiptRpc(error: unknown): boolean {

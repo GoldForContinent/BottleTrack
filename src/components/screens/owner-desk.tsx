@@ -14,6 +14,7 @@ import {
   Plus,
   RefreshCw,
   ShieldCheck,
+  Utensils,
   Users,
   X,
 } from "lucide-react";
@@ -61,13 +62,15 @@ import { runOffline, offlineResultMessage } from "@/lib/kaunta.offline.execution
 import { VarianceChip } from "./stock";
 import { OwnerMoneyPanel } from "./owner-money";
 import { OwnerShiftPanel } from "./owner-shifts";
+import { FoodView } from "./food";
 import { summarizeShiftActivity } from "@/lib/kaunta.shift-summary";
 
-export type OwnerSection = "today" | "stock" | "staff" | "money" | "settings";
+export type OwnerSection = "today" | "stock" | "food" | "staff" | "money" | "settings";
 
 export const ownerSectionItems: { id: OwnerSection; label: string; icon: LucideIcon }[] = [
   { id: "today", label: "Today", icon: Activity },
   { id: "stock", label: "Stock", icon: Boxes },
+  { id: "food", label: "Food", icon: Utensils },
   { id: "staff", label: "Staff", icon: Users },
   { id: "money", label: "Money", icon: CircleDollarSign },
   { id: "settings", label: "Settings", icon: ShieldCheck },
@@ -531,6 +534,9 @@ export function OwnerDesk({
         </section>
       )}
 
+      {activeSection === "food" && !ownerDeskLocked && (
+        <FoodView data={data} role="owner" onRefresh={onRefresh} />
+      )}
       {activeSection === "staff" && !ownerDeskLocked && (
         <section className="owner-pane">
           <div className="content-columns">

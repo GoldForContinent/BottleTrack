@@ -4,6 +4,13 @@ export type PendingSale = {
   quantity: number;
   /** Present only for weight-at-sale food; quantity remains one. */
   weightKg?: number | undefined;
+  /** Present only for the new batch-based food flow. */
+  foodBatchId?: string | undefined;
+  foodSaleKind?: "raw" | "roasted" | "cut" | "piece" | "plate" | undefined;
+  foodItem?: string | undefined;
+  foodPricePerKg?: number | undefined;
+  foodPriceTotal?: number | undefined;
+  foodExpectedWeightKg?: number | undefined;
   payment: "cash" | "mpesa" | "deni" | "owner";
   customer: string;
   phone: string;
@@ -46,6 +53,16 @@ function parseOutbox(value: unknown): PendingSale[] {
       !isFiniteNumber(item["quantity"]) ||
       (item["weightKg"] !== undefined &&
         (!isFiniteNumber(item["weightKg"]) || item["weightKg"] <= 0)) ||
+      (item["foodBatchId"] !== undefined && typeof item["foodBatchId"] !== "string") ||
+      (item["foodSaleKind"] !== undefined &&
+        !["raw", "roasted", "cut", "piece", "plate"].includes(String(item["foodSaleKind"]))) ||
+      (item["foodItem"] !== undefined && typeof item["foodItem"] !== "string") ||
+      (item["foodPricePerKg"] !== undefined &&
+        (!isFiniteNumber(item["foodPricePerKg"]) || item["foodPricePerKg"] <= 0)) ||
+      (item["foodPriceTotal"] !== undefined &&
+        (!isFiniteNumber(item["foodPriceTotal"]) || item["foodPriceTotal"] <= 0)) ||
+      (item["foodExpectedWeightKg"] !== undefined &&
+        (!isFiniteNumber(item["foodExpectedWeightKg"]) || item["foodExpectedWeightKg"] <= 0)) ||
       !["cash", "mpesa", "deni", "owner"].includes(String(item["payment"])) ||
       typeof item["customer"] !== "string" ||
       typeof item["round"] !== "string" ||
@@ -62,6 +79,16 @@ function parseOutbox(value: unknown): PendingSale[] {
       size: item["size"],
       quantity: item["quantity"],
       ...(isFiniteNumber(item["weightKg"]) ? { weightKg: item["weightKg"] } : {}),
+      ...(typeof item["foodBatchId"] === "string" ? { foodBatchId: item["foodBatchId"] } : {}),
+      ...(["raw", "roasted", "cut", "piece", "plate"].includes(String(item["foodSaleKind"]))
+        ? { foodSaleKind: item["foodSaleKind"] as PendingSale["foodSaleKind"] }
+        : {}),
+      ...(typeof item["foodItem"] === "string" ? { foodItem: item["foodItem"] } : {}),
+      ...(isFiniteNumber(item["foodPricePerKg"]) ? { foodPricePerKg: item["foodPricePerKg"] } : {}),
+      ...(isFiniteNumber(item["foodPriceTotal"]) ? { foodPriceTotal: item["foodPriceTotal"] } : {}),
+      ...(isFiniteNumber(item["foodExpectedWeightKg"])
+        ? { foodExpectedWeightKg: item["foodExpectedWeightKg"] }
+        : {}),
       payment: item["payment"] as PendingSale["payment"],
       customer: item["customer"],
       // Older queued sales did not capture a debtor phone. Default it instead
@@ -368,6 +395,10 @@ export const offlineOperationTypes = [
   "product_save",
   "product_remove",
   "new_day",
+  "food_product_save",
+  "food_batch_create",
+  "food_batch_finish",
+  "food_meal",
 ] as const;
 
 export type OfflineOperationType = (typeof offlineOperationTypes)[number];
@@ -431,6 +462,10 @@ const idempotentTypes = new Set<OfflineOperationType>([
   "owner_cash_take",
   "debt",
   "money",
+  "food_product_save",
+  "food_batch_create",
+  "food_batch_finish",
+  "food_meal",
 ]);
 
 function operationKey(baseKey: string): string {
@@ -1108,6 +1143,10 @@ export function offlineOperationLabel(type: OfflineOperationType): string {
     product_save: "Product update",
     product_remove: "Product removal",
     new_day: "New business day",
+    food_product_save: "Food product update",
+    food_batch_create: "Food batch received",
+    food_batch_finish: "Food batch finished",
+    food_meal: "Food meal",
   };
   return labels[type];
 }

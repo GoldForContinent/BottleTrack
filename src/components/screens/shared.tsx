@@ -6,7 +6,7 @@ import type { Tables } from "@/integrations/supabase/types";
 export type Dashboard = Awaited<ReturnType<typeof getDashboard>>;
 export type Drink = Tables<"drinks">;
 export type Sale = Tables<"sales">;
-export type Tab = "overview" | "counter" | "stock" | "debts" | "history" | "owner";
+export type Tab = "overview" | "counter" | "food" | "stock" | "debts" | "history" | "owner";
 export type PaymentType = "cash" | "mpesa" | "deni" | "owner";
 export type CupOption = { label: string; ml: number; price: number; customWeight?: boolean };
 export type RoundLine = {

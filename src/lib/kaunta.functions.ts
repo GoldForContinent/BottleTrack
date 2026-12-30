@@ -785,6 +785,12 @@ export const recordSale = createServerFn({ method: "POST" })
         size: z.string().min(1).max(24),
         quantity: z.number().int().min(1).max(100),
         weightKg: z.number().positive().max(100000).optional(),
+        foodBatchId: z.string().min(1).optional(),
+        foodSaleKind: z.enum(["raw", "roasted", "cut", "piece", "plate"]).optional(),
+        foodItem: z.string().trim().max(60).optional(),
+        foodPricePerKg: z.number().positive().max(100000000).optional(),
+        foodPriceTotal: z.number().positive().max(1000000000).optional(),
+        foodExpectedWeightKg: z.number().positive().max(100000).optional(),
         payment: z.enum(["cash", "mpesa", "deni", "owner"]),
         customer: z.string().max(60).default(""),
         phone: z.string().max(20).default(""),
@@ -795,6 +801,30 @@ export const recordSale = createServerFn({ method: "POST" })
         shiftId: z.string().max(100).optional(),
       })
       .superRefine((data, context) => {
+        if (data.foodBatchId && !data.foodSaleKind) {
+          context.addIssue({
+            code: "custom",
+            path: ["foodSaleKind"],
+            message: "Choose the food sale type",
+          });
+        }
+        if (data.foodBatchId && !["cash", "mpesa"].includes(data.payment)) {
+          context.addIssue({
+            code: "custom",
+            path: ["payment"],
+            message: "Food sales use Cash or M-Pesa; record meals separately",
+          });
+        }
+        if (
+          data.foodExpectedWeightKg !== undefined &&
+          data.foodExpectedWeightKg !== Math.round(data.foodExpectedWeightKg * 1000) / 1000
+        ) {
+          context.addIssue({
+            code: "custom",
+            path: ["foodExpectedWeightKg"],
+            message: "Expected weight supports up to 0.001 kg",
+          });
+        }
         if (data.weightKg === undefined) return;
         if (data.quantity !== 1) {
           context.addIssue({
@@ -827,6 +857,27 @@ export const recordSale = createServerFn({ method: "POST" })
       p_synced_at: data.syncedAt ?? null,
       p_shift_id: data.shiftId ?? null,
     };
+    if (data.foodBatchId) {
+      return objectResult(
+        await callRpc(context.supabase, "record_food_batch_sale_audited", {
+          p_batch_id: data.foodBatchId,
+          p_sale_kind: data.foodSaleKind,
+          p_item: data.foodItem ?? "",
+          p_quantity: data.quantity,
+          p_weight_kg: data.weightKg ?? null,
+          p_price_per_kg: data.foodPricePerKg ?? null,
+          p_price_total: data.foodPriceTotal ?? null,
+          p_pay: data.payment,
+          p_who: data.customer,
+          p_round: data.round,
+          p_operation_id: data.operationId,
+          p_occurred_at: data.occurredAt ?? null,
+          p_synced_at: data.syncedAt ?? null,
+          p_shift_id: data.shiftId ?? null,
+          p_expected_weight_kg: data.foodExpectedWeightKg ?? null,
+        }),
+      );
+    }
     if (data.weightKg) {
       return objectResult(
         await callRpc(context.supabase, "record_food_sale_timed", {

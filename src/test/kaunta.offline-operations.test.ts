@@ -505,4 +505,63 @@ describe("general offline transaction outbox", () => {
     });
     expect(handler).toHaveBeenCalledTimes(2);
   });
+
+  it("durably replays every food operation with its original payload and ID", async () => {
+    const baseKey = key();
+    const cases = [
+      [
+        "food_product_save",
+        { name: "Beef", foodKind: "meat", settings: { raw_price_per_kg: 100 } },
+      ],
+      ["food_batch_create", { productId: "product-1", quantity: 10, cost: 1000, details: {} }],
+      [
+        "food_batch_finish",
+        { batchId: "batch-1", finishing: { leftOver: 1.8, carryForward: 1.8 } },
+      ],
+      ["food_meal", { batchId: "batch-1", mealType: "staff", personName: "Amina", quantity: 1 }],
+    ] as const;
+    for (const [index, [type, payload]] of cases.entries()) {
+      const result = await executeTransaction(
+        baseKey,
+        type,
+        {
+          ...payload,
+          operationId: `food-operation-${index}`,
+          occurredAt: 1_700_000_000_000 + index,
+        },
+        async () => ({ ok: true }),
+        { isOnline: () => false },
+      );
+      expect(result.status).toBe("queued");
+    }
+    const queued = await readOperations(baseKey);
+    expect(queued.map((operation) => operation.type)).toEqual(cases.map(([type]) => type));
+    expect(queued[3]?.payload).toMatchObject({
+      personName: "Amina",
+      operationId: "food-operation-3",
+    });
+    const replay = vi.fn(async () => ({ ok: true }));
+    const overrides: Partial<Record<OfflineOperationType, OfflineOperationHandler>> = {};
+    for (const [type] of cases) overrides[type] = replay;
+    const summary = await syncOperations(baseKey, handlers(overrides), { isOnline: () => true });
+    expect(summary.synced).toBe(4);
+    expect(replay).toHaveBeenCalledTimes(4);
+    expect(await readOperations(baseKey)).toEqual([]);
+  });
+
+  it("keeps a food operation pending after an uncertain network response", async () => {
+    const baseKey = key();
+    const handler = vi.fn(async () => {
+      throw new TypeError("network request failed");
+    });
+    const result = await executeTransaction(
+      baseKey,
+      "food_meal",
+      { operationId: "food-network-1", batchId: "batch-1", mealType: "owner", quantity: 1 },
+      handler,
+      { isOnline: () => true },
+    );
+    expect(result.status).toBe("queued");
+    expect((await readOperations(baseKey))[0]?.status).toBe("pending");
+  });
 });

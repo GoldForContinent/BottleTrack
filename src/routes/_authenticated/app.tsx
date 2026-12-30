@@ -24,6 +24,7 @@ import {
   ShieldCheck,
   Moon,
   Sun,
+  Utensils,
   Wifi,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -100,6 +101,7 @@ import {
 import { OfflineQueueDialog } from "@/components/screens/offline-queue";
 import { OverviewView } from "@/components/screens/overview";
 import { CounterView } from "@/components/screens/counter";
+import { FoodView } from "@/components/screens/food";
 import { StockView } from "@/components/screens/stock";
 import { DebtsView } from "@/components/screens/debts";
 import { HistoryView } from "@/components/screens/history";
@@ -152,7 +154,7 @@ export const Route = createFileRoute("/_authenticated/app")({
     ],
   }),
   validateSearch: z.object({
-    tab: z.enum(["overview", "counter", "stock", "debts", "history", "owner"]).optional(),
+    tab: z.enum(["overview", "counter", "food", "stock", "debts", "history", "owner"]).optional(),
   }),
   loader: ({ context }) => context.queryClient.ensureQueryData(dashboardQuery),
   component: AppPage,
@@ -163,6 +165,7 @@ type NoticeKind = "success" | "error";
 const tabItems: { id: Tab; label: string; icon: LucideIcon }[] = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
   { id: "counter", label: "Counter", icon: Beer },
+  { id: "food", label: "Food", icon: Utensils },
   { id: "stock", label: "Stock", icon: Boxes },
   { id: "debts", label: "Debts", icon: CircleDollarSign },
   { id: "history", label: "History", icon: History },
@@ -1508,7 +1511,11 @@ function AppPage() {
               busy={busy}
               shiftOpen={Boolean(currentShift)}
               onRefresh={refresh}
+              onOpenFood={() => navTo("food")}
             />
+          )}
+          {activeTab === "food" && role !== null && (
+            <FoodView data={screenData} role={role} onRefresh={refresh} />
           )}
           {activeTab === "stock" && <StockView data={screenData} role={role} onRefresh={refresh} />}
           {activeTab === "debts" && <DebtsView data={screenData} onRefresh={refresh} />}

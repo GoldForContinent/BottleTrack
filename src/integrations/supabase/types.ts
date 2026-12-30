@@ -351,6 +351,9 @@ export type Database = {
           divisible: number
           food_mode: string | null
           food_unit_cost: number | null
+          food_kind?: string | null
+          food_settings?: Json
+          food_operation_id?: string | null
           full_price: number
           goods: number
           half_price: number
@@ -377,6 +380,9 @@ export type Database = {
           divisible?: number
           food_mode?: string | null
           food_unit_cost?: number | null
+          food_kind?: string | null
+          food_settings?: Json
+          food_operation_id?: string | null
           full_price?: number
           goods?: number
           half_price?: number
@@ -403,6 +409,9 @@ export type Database = {
           divisible?: number
           food_mode?: string | null
           food_unit_cost?: number | null
+          food_kind?: string | null
+          food_settings?: Json
+          food_operation_id?: string | null
           full_price?: number
           goods?: number
           half_price?: number
@@ -747,6 +756,15 @@ export type Database = {
           note: string
           operation_id: string | null
           owner_flagged: boolean
+          food_batch_id: string | null
+          food_item: string | null
+          food_sale_kind: string | null
+          food_weight_kg: number | null
+          food_expected_weight_kg: number | null
+          food_price_per_kg: number | null
+          food_expected_price: number | null
+          food_price_warning: boolean
+          food_meal_type: string | null
           pay: string
           pour_ml: number | null
           price: number
@@ -770,6 +788,15 @@ export type Database = {
           note?: string
           operation_id?: string | null
           owner_flagged?: boolean
+          food_batch_id?: string | null
+          food_item?: string | null
+          food_sale_kind?: string | null
+          food_weight_kg?: number | null
+          food_expected_weight_kg?: number | null
+          food_price_per_kg?: number | null
+          food_expected_price?: number | null
+          food_price_warning?: boolean
+          food_meal_type?: string | null
           pay: string
           pour_ml?: number | null
           price: number
@@ -793,6 +820,15 @@ export type Database = {
           note?: string
           operation_id?: string | null
           owner_flagged?: boolean
+          food_batch_id?: string | null
+          food_item?: string | null
+          food_sale_kind?: string | null
+          food_weight_kg?: number | null
+          food_expected_weight_kg?: number | null
+          food_price_per_kg?: number | null
+          food_expected_price?: number | null
+          food_price_warning?: boolean
+          food_meal_type?: string | null
           pay?: string
           pour_ml?: number | null
           price?: number

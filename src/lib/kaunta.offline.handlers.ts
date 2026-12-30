@@ -11,6 +11,12 @@ import {
   saveReturn,
 } from "@/lib/kaunta.functions";
 import { recordOwnerMoney } from "@/lib/kaunta.owner-money.functions";
+import {
+  createFoodBatch,
+  finishFoodBatch,
+  recordFoodMeal,
+  saveFoodProduct,
+} from "@/lib/kaunta.food.functions";
 import type {
   OfflineOperationHandlers,
   OfflineOperationType,
@@ -38,6 +44,10 @@ export function useOfflineOperationHandlers(): OfflineOperationHandlers {
   const recordMoneyFn = useServerFn(recordMoney);
   const recordOwnerMoneyFn = useServerFn(recordOwnerMoney);
   const runBarOperationFn = useServerFn(runBarOperation);
+  const saveFoodProductFn = useServerFn(saveFoodProduct);
+  const createFoodBatchFn = useServerFn(createFoodBatch);
+  const finishFoodBatchFn = useServerFn(finishFoodBatch);
+  const recordFoodMealFn = useServerFn(recordFoodMeal);
   const executeReceipt = useCallback(
     (type: OfflineOperationType, payload: unknown) => {
       const record = payloadRecord(payload);
@@ -102,10 +112,18 @@ export function useOfflineOperationHandlers(): OfflineOperationHandlers {
       product_save: (payload) => executeReceipt("product_save", payload),
       product_remove: (payload) => executeReceipt("product_remove", payload),
       new_day: (payload) => executeReceipt("new_day", payload),
+      food_product_save: (payload) => saveFoodProductFn({ data: payload as never }),
+      food_batch_create: (payload) => createFoodBatchFn({ data: payload as never }),
+      food_batch_finish: (payload) => finishFoodBatchFn({ data: payload as never }),
+      food_meal: (payload) => recordFoodMealFn({ data: payload as never }),
     }),
     [
       adjustDebtFn,
       executeReceipt,
+      saveFoodProductFn,
+      createFoodBatchFn,
+      finishFoodBatchFn,
+      recordFoodMealFn,
       recordMoneyFn,
       recordOwnerMoneyFn,
       recordOwnerCashTakeFn,

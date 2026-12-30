@@ -87,6 +87,32 @@ describe("Kaunta offline outbox (IndexedDB)", () => {
     ]);
   });
 
+  it("preserves batch food sale metadata through the durable outbox", async () => {
+    const key = nextKey();
+    await appendOutbox(key, [
+      {
+        ...sale("food-batch-1"),
+        size: "raw",
+        foodBatchId: "batch-1",
+        foodSaleKind: "raw",
+        foodItem: "",
+        weightKg: 1,
+        foodExpectedWeightKg: 0.9,
+        foodPricePerKg: 120,
+      },
+    ]);
+    expect(await readOutbox(key)).toMatchObject([
+      {
+        operationId: "food-batch-1",
+        foodBatchId: "batch-1",
+        foodSaleKind: "raw",
+        weightKg: 1,
+        foodExpectedWeightKg: 0.9,
+        foodPricePerKg: 120,
+      },
+    ]);
+  });
+
   it("ignores malformed legacy entries instead of throwing", async () => {
     const key = nextKey();
     window.localStorage.setItem(key, JSON.stringify([{ drinkId: 1 }, sale("valid")]));

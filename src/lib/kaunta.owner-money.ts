@@ -543,10 +543,16 @@ function calculateProfit(
   let cogsMissing = false;
   let lossMissing = false;
   let ownerMissing = false;
-  const addMissing = (productId: string, reason: string, area: "cogs" | "loss" | "owner") => {
+  let expenseMissing = false;
+  const addMissing = (
+    productId: string,
+    reason: string,
+    area: "cogs" | "loss" | "owner" | "expense",
+  ) => {
     if (area === "cogs") cogsMissing = true;
     if (area === "loss") lossMissing = true;
     if (area === "owner") ownerMissing = true;
+    if (area === "expense") expenseMissing = true;
     const name = productName(productId, products, snapshots);
     const key = `${productId}:${reason}`;
     const existing = missing.get(key);
@@ -703,6 +709,50 @@ function calculateProfit(
   let interest = 0;
   let equipmentBought = 0;
   let loanRepayments = 0;
+
+  // Food meals have no cash/M-Pesa movement. Their immutable batch snapshots
+  // still belong in profit: staff meals are expenses and owner meals are
+  // owner takings at cost. Never price them from today's product row.
+  const foodMeals = rows(source["foodMeals"]).filter((meal) =>
+    inPeriod(reportTime(meal, "occurred_at", shifts), effectivePeriod),
+  );
+  for (const meal of foodMeals) {
+    const productId = text(meal["product_id"]);
+    const mealType = text(meal["meal_type"]);
+    const quantity = num(meal["quantity"]);
+    const totalCost = num(meal["total_cost"]);
+    const person = text(meal["person_name"], "Meal");
+    const name = productName(productId, products, snapshots);
+    const label = `${mealType === "owner" ? "Owner meal" : "Staff meal"} · ${person} · ${name}`;
+    const id = `food-meal:${text(meal["id"])}`;
+    if (quantity === null || quantity <= 0 || totalCost === null || totalCost < 0) {
+      addMissing(
+        productId,
+        "Food meal buying price or quantity",
+        mealType === "owner" ? "owner" : "expense",
+      );
+      (mealType === "owner" ? ownerEntries : expenseEntries).push(
+        entryBase(
+          meal,
+          id,
+          label,
+          null,
+          mealType === "owner" ? "owner" : "expense",
+          "occurred_at",
+          shifts,
+          NOT_RECORDED,
+        ),
+      );
+      continue;
+    }
+    if (mealType === "owner") {
+      ownerGoods += totalCost;
+      ownerEntries.push(entryBase(meal, id, label, -totalCost, "owner", "occurred_at", shifts));
+    } else {
+      expenses += totalCost;
+      expenseEntries.push(entryBase(meal, id, label, -totalCost, "expense", "occurred_at", shifts));
+    }
+  }
 
   const relevantMoney = money.filter((entry) => {
     const category = text(entry["category"]);
@@ -888,7 +938,72 @@ function calculateProfit(
     );
   }
 
-  const profitStatus: ReportStatus = cogsMissing || lossMissing ? INCOMPLETE : "available";
+  // A finished batch contributes only its explicitly recorded loss quantities.
+  // Sold and meal quantities are already represented above; carried-forward
+  // stock is not a loss. All quantities and unit costs come from the batch
+  // snapshot, never from the product's current price or a reconstructed count.
+  const foodBatches = rows(source["foodBatches"]);
+  for (const batch of foodBatches) {
+    const finishedAt = num(batch["finished_at"]);
+    if (finishedAt === null || !inPeriod(finishedAt, effectivePeriod)) continue;
+    const spoiled = num(batch["spoiled"]);
+    const unexplained = num(batch["unexplained"]);
+    const writtenOff = num(batch["written_off"]);
+    const productId = text(batch["product_id"]);
+    const name = productName(productId, products, snapshots);
+    const id = `food-batch-loss:${text(batch["id"])}`;
+    if (spoiled === null || unexplained === null || writtenOff === null) {
+      addMissing(productId, "Food batch loss quantity", "loss");
+      lossEntries.push(
+        entryBase(
+          batch,
+          id,
+          `Food batch loss · ${name}`,
+          null,
+          "loss",
+          "finished_at",
+          shifts,
+          NOT_RECORDED,
+        ),
+      );
+      continue;
+    }
+    const lossQuantity = spoiled + unexplained + writtenOff;
+    if (lossQuantity <= 0) continue;
+    const unitCost = num(batch["unit_cost"]);
+    if (unitCost === null || unitCost < 0) {
+      addMissing(productId, "Food batch loss buying price", "loss");
+      lossEntries.push(
+        entryBase(
+          batch,
+          id,
+          `Food batch loss · ${name}`,
+          null,
+          "loss",
+          "finished_at",
+          shifts,
+          NOT_RECORDED,
+        ),
+      );
+      continue;
+    }
+    const amount = roundKes(lossQuantity * unitCost);
+    losses += amount;
+    lossEntries.push(
+      entryBase(
+        batch,
+        id,
+        `Food batch loss · ${name} · spoiled ${spoiled}, unexplained ${unexplained}, written off ${writtenOff}`,
+        -amount,
+        "loss",
+        "finished_at",
+        shifts,
+      ),
+    );
+  }
+
+  const profitStatus: ReportStatus =
+    cogsMissing || lossMissing || expenseMissing ? INCOMPLETE : "available";
   const realValue = valueOf(
     roundKes(breakdown.net - cogs - expenses - losses + surplus),
     profitStatus,
@@ -932,7 +1047,7 @@ function calculateProfit(
     line(
       "expenses",
       "Running expenses",
-      valueOf(roundKes(expenses)),
+      valueOf(roundKes(expenses), expenseMissing ? INCOMPLETE : "available"),
       "subtract",
       expenseEntries,
       "Lunch, transport, charges, other, wages, rent, bills, licences and repairs",
@@ -990,7 +1105,7 @@ function calculateProfit(
     sales: breakdown,
     cogs: cogsValue,
     grossProfit: grossValue,
-    expenses: valueOf(roundKes(expenses)),
+    expenses: valueOf(roundKes(expenses), expenseMissing ? INCOMPLETE : "available"),
     losses: lossesValue,
     surplus: valueOf(roundKes(surplus)),
     tax: valueOf(roundKes(tax)),

@@ -28,6 +28,7 @@ vi.mock("@/lib/kaunta.offline.execution", () => ({
 }));
 vi.mock("@/components/screens/owner-money", () => ({ OwnerMoneyPanel: () => null }));
 vi.mock("@/components/screens/owner-shifts", () => ({ OwnerShiftPanel: () => null }));
+vi.mock("@/components/screens/food", () => ({ FoodView: () => null }));
 vi.mock("@/components/screens/stock", () => ({ VarianceChip: () => null }));
 vi.mock("@/components/screens/shared", () => ({
   Field: ({ label, children }: { label: string; children: ReactNode }) => (

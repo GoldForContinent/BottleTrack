@@ -60,12 +60,13 @@ async function ownerMoneyRpc(
   return data;
 }
 
-async function loadOwnerMoneyReport(
+export async function loadOwnerMoneyReport(
   context: OwnerMoneyContext,
   data: OwnerMoneyRequest,
 ): Promise<OwnerMoneyReport> {
   const { barId } = await requireOwnerDesk(context.supabase, context.userId);
-  const source = await ownerMoneyRpc(context.supabase, "get_owner_money_report_source", {
+  const asOf = Math.min(data.until, Date.now());
+  const sourcePromise = ownerMoneyRpc(context.supabase, "get_owner_money_report_source", {
     p_bar_id: barId,
     p_from: data.from,
     p_until: data.until,
@@ -73,9 +74,33 @@ async function loadOwnerMoneyReport(
     p_previous_until: data.previousUntil,
     // The server, not the browser, decides whether this is a past period-end
     // or an unfinished period's current value.
-    p_as_of: Math.min(data.until, Date.now()),
+    p_as_of: asOf,
   });
-  return calculateOwnerMoneyReport(source);
+  // 034 is optional during an upgrade. Older installations keep the original
+  // report; once deployed, food meals and finish losses join the same source.
+  const foodSourcePromise = ownerMoneyRpc(context.supabase, "get_food_report_source", {
+    p_bar_id: barId,
+    // Include the comparison period as well as the selected period. The
+    // calculator applies each period's exact boundaries.
+    p_from: data.previousFrom,
+    p_until: data.until,
+    p_as_of: asOf,
+  }).catch((reason: unknown) => {
+    const message = reason instanceof Error ? reason.message : String(reason);
+    if (
+      /get_food_report_source|could not find|does not exist|not found|schema cache|42883|PGRST202/i.test(
+        message,
+      )
+    ) {
+      return {};
+    }
+    throw reason;
+  });
+  const [source, foodSource] = await Promise.all([sourcePromise, foodSourcePromise]);
+  return calculateOwnerMoneyReport({
+    ...(source as Record<string, unknown>),
+    ...(foodSource as Record<string, unknown>),
+  });
 }
 
 function fileStem(report: OwnerMoneyReport): string {

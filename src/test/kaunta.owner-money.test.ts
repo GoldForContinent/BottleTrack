@@ -575,6 +575,110 @@ describe("Owner Money report", () => {
     expect(ownerMoneyReportToCsv(clamped)).toContain("Not available before the opening count");
   });
 
+  it("uses food meal snapshots and batch losses without creating cash movements", () => {
+    const result = report(
+      source({
+        drinks: [{ id: "meat", name: "Beef", product_type: "food_batch", size: 1, cost: 9_999 }],
+        sales: [
+          {
+            id: 1,
+            drink: "meat",
+            t: FROM + 1_000,
+            price: 750,
+            pay: "cash",
+            pour_ml: 7.5,
+            cost_per_unit: 100,
+          },
+        ],
+        foodMeals: [
+          {
+            id: "staff-meal",
+            product_id: "meat",
+            meal_type: "staff",
+            person_name: "Amina",
+            quantity: 1,
+            total_cost: 20,
+            occurred_at: FROM + 2_000,
+          },
+          {
+            id: "owner-meal",
+            product_id: "meat",
+            meal_type: "owner",
+            person_name: "Owner",
+            quantity: 1,
+            total_cost: 20,
+            occurred_at: FROM + 2_500,
+          },
+        ],
+        foodBatches: [
+          {
+            id: "batch-1",
+            product_id: "meat",
+            status: "finished",
+            finished_at: FROM + 3_000,
+            spoiled: 0,
+            unexplained: 0.7,
+            written_off: 0,
+            unit_cost: 100,
+          },
+        ],
+      }),
+    );
+    expect(result.profit.sales.net).toBe(750);
+    expect(result.profit.cogs).toEqual({ value: 750, status: "available" });
+    expect(result.profit.expenses).toEqual({ value: 20, status: "available" });
+    expect(result.profit.losses).toEqual({ value: 70, status: "available" });
+    expect(result.profit.ownerTakings).toEqual({ value: 20, status: "available" });
+    expect(result.profit.real).toEqual({ value: -90, status: "available" });
+    expect(result.profit.leftInBusiness).toEqual({ value: -110, status: "available" });
+    expect(result.profit.lines.find((line) => line.id === "expenses")?.entries).toHaveLength(1);
+    expect(result.profit.lines.find((line) => line.id === "owner")?.entries).toHaveLength(1);
+    expect(source()["moneyEntries"] as unknown[]).toHaveLength(0);
+  });
+
+  it("marks missing food snapshots incomplete instead of using current product cost", () => {
+    const result = report(
+      source({
+        drinks: [{ id: "meat", name: "Beef", product_type: "food_batch", size: 1, cost: 9_999 }],
+        foodMeals: [
+          {
+            id: "staff-meal",
+            product_id: "meat",
+            meal_type: "staff",
+            person_name: "Amina",
+            quantity: 1,
+            total_cost: null,
+            occurred_at: FROM + 2_000,
+          },
+        ],
+        foodBatches: [
+          {
+            id: "batch-1",
+            product_id: "meat",
+            status: "finished",
+            finished_at: FROM + 3_000,
+            spoiled: 1,
+            unexplained: 0,
+            written_off: 0,
+            unit_cost: null,
+          },
+        ],
+      }),
+    );
+    expect(result.profit.expenses.status).toBe(INCOMPLETE);
+    expect(result.profit.losses.status).toBe(INCOMPLETE);
+    expect(result.profit.real.status).toBe(INCOMPLETE);
+    expect(result.profit.missingPrices).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          productId: "meat",
+          reason: "Food meal buying price or quantity",
+        }),
+        expect.objectContaining({ productId: "meat", reason: "Food batch loss buying price" }),
+      ]),
+    );
+  });
+
   it("builds Nairobi day, week and month periods and moves by the same unit", () => {
     const day = makeMoneyPeriod("day", "2026-12-22");
     expect(day.from).toBe(FROM);

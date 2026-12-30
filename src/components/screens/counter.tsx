@@ -86,8 +86,10 @@ export function CounterView({
   busy,
   shiftOpen,
   onRefresh,
+  onOpenFood,
 }: {
   data: Dashboard;
+  onOpenFood?: () => void;
   role: "owner" | "staff";
   round: RoundLine[];
   setRound: Dispatch<SetStateAction<RoundLine[]>>;
@@ -134,7 +136,11 @@ export function CounterView({
   } | null>(null);
 
   const query = filter.trim().toLowerCase();
-  const matches = data.drinks.filter((drink) => drink.name.toLowerCase().includes(query));
+  const counterDrinks = useMemo(
+    () => data.drinks.filter((drink) => drink.product_type !== "food_batch"),
+    [data.drinks],
+  );
+  const matches = counterDrinks.filter((drink) => drink.name.toLowerCase().includes(query));
 
   // Popular = today's best-sellers first, then the rest of the catalog —
   // the same order the old chip row surfaced, now as tiles.
@@ -150,22 +156,22 @@ export function CounterView({
     const bestSelling = [...sold.entries()]
       .sort((first, second) => second[1] - first[1])
       .map(([id]) => id);
-    const ids = [...bestSelling, ...data.drinks.map((drink) => drink.id)];
+    const ids = [...bestSelling, ...counterDrinks.map((drink) => drink.id)];
     // 12 keeps a full default grid at 1366×768 without scrolling.
     return [...new Set(ids)].slice(0, 12).flatMap((id) => {
-      const drink = data.drinks.find((item) => item.id === id);
+      const drink = counterDrinks.find((item) => item.id === id);
       return drink ? [drink] : [];
     });
-  }, [data.drinks, data.recentSales]);
+  }, [counterDrinks, data.recentSales]);
 
   const visibleProducts = (() => {
     if (query) return matches;
     if (tab === "popular") return favorites;
-    if (tab === "all") return data.drinks;
-    if (tab === "kegs") return data.drinks.filter((drink) => drink.keg === 1);
-    if (tab === "goods") return data.drinks.filter((drink) => productCategory(drink) === "pack");
-    if (tab === "food") return data.drinks.filter((drink) => productCategory(drink) === "food");
-    return data.drinks.filter((drink) => drink.keg !== 1 && drink.goods !== 1);
+    if (tab === "all") return counterDrinks;
+    if (tab === "kegs") return counterDrinks.filter((drink) => drink.keg === 1);
+    if (tab === "goods") return counterDrinks.filter((drink) => productCategory(drink) === "pack");
+    if (tab === "food") return counterDrinks.filter((drink) => productCategory(drink) === "food");
+    return counterDrinks.filter((drink) => drink.keg !== 1 && drink.goods !== 1);
   })();
 
   const debtCustomers = data.debts.filter((debt) => debt.amount > 0);
@@ -705,6 +711,10 @@ export function CounterView({
                   aria-selected={tab === item.id && query === ""}
                   className={`counter-tab${tab === item.id && query === "" ? " active" : ""}`}
                   onClick={() => {
+                    if (item.id === "food" && onOpenFood) {
+                      onOpenFood();
+                      return;
+                    }
                     setTab(item.id);
                     setFilter("");
                   }}
@@ -715,8 +725,8 @@ export function CounterView({
             </div>
           </div>
 
-          {data.drinks.length === 0 ? (
-            <EmptyNote>Add products in Stock before recording sales.</EmptyNote>
+          {counterDrinks.length === 0 ? (
+            <EmptyNote>Add drink products in Stock, or use Food for batch-based food.</EmptyNote>
           ) : visibleProducts.length === 0 ? (
             <p className="field-help">No product named “{filter.trim()}” — add it in Stock.</p>
           ) : (

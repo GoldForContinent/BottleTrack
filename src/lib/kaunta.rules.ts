@@ -129,8 +129,13 @@ type ProductKind = {
 /** The UI category is explicit; the flags remain for old rows and RPC clients. */
 export function productCategory(drink: ProductKind): ProductCategory {
   if (drink.keg === 1 || drink.product_type === "keg") return "keg";
-  if (drink.goods === 1 || drink.product_type === "pack" || drink.product_type === "food") {
-    return drink.product_type === "food" ? "food" : "pack";
+  if (
+    drink.goods === 1 ||
+    drink.product_type === "pack" ||
+    drink.product_type === "food" ||
+    drink.product_type === "food_batch"
+  ) {
+    return drink.product_type === "food" || drink.product_type === "food_batch" ? "food" : "pack";
   }
   return "bottle";
 }
@@ -229,6 +234,7 @@ export function productDescription(drink: Tables<"drinks">): string {
     }
   }
   if (category === "food") {
+    if (drink.product_type === "food_batch" || drink.food_mode === "batch") return "Food · batches";
     return drink.food_mode === "weight" ? "Food · by weight" : "Food · portions";
   }
   return `${drink.size} ml bottle`;

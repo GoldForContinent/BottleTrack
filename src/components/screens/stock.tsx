@@ -164,6 +164,10 @@ export function StockView({
   }
 
   async function submitProduct(input: ProductValues) {
+    if (editing?.product_type === "food_batch") {
+      setMessage("Batch food products are managed in Food → Setup.", "error");
+      return;
+    }
     setBusy(true);
     setMessage("");
     try {
@@ -197,6 +201,10 @@ export function StockView({
   async function submitRestock(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selected) return;
+    if (selected.product_type === "food_batch") {
+      setMessage("Receive batch food in Food → Batches.", "error");
+      return;
+    }
     const category = productCategory(selected);
     const isFood = category === "food";
     const restockQuantity = Number(quantity);
@@ -860,17 +868,24 @@ export function StockView({
             </p>
           )}
           <div className="stock-sheet-body">
-            <ProductForm
-              key={editing?.id ?? "new"}
-              drink={editing}
-              busy={busy}
-              onCancel={() => {
-                setProductSheetOpen(false);
-                setEditing(null);
-              }}
-              onError={(error) => setMessage(error, "error")}
-              onSave={submitProduct}
-            />
+            {editing?.product_type === "food_batch" ? (
+              <EmptyNote>
+                Batch food products are managed in Food → Setup. Legacy food products keep their
+                existing editor.
+              </EmptyNote>
+            ) : (
+              <ProductForm
+                key={editing?.id ?? "new"}
+                drink={editing}
+                busy={busy}
+                onCancel={() => {
+                  setProductSheetOpen(false);
+                  setEditing(null);
+                }}
+                onError={(error) => setMessage(error, "error")}
+                onSave={submitProduct}
+              />
+            )}
           </div>
         </SheetContent>
       </Sheet>

@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Kaunta — Bar Ledger",
-  "short_name": "Kaunta",
+  "name": "MyKaunta — Bar Ledger",
+  "short_name": "MyKaunta",
   "description": "Sales, stock, shifts, M-Pesa, and customer debt for your bar.",
   "lang": "en-KE",
   "categories": ["business", "productivity"],

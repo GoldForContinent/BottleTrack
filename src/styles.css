@@ -2036,7 +2036,7 @@
       text-align: left;
     }
   }
-  /* 360px: keep the top bar to a single row — the Kaunta wordmark and chip
+  /* 360px: keep the top bar to a single row — the MyKaunta wordmark and chip
      labels drop out; bar name, shift time, sync icon and account stay. */
   @media (max-width: 480px) {
     .app-topbar .brand-name {

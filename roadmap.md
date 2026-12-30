@@ -1,6 +1,6 @@
 # Migration roadmap
 
-- [x] Rebuild Kaunta's public entry, counter, owner, and systems-admin experiences.
+- [x] Rebuild MyKaunta's public entry, counter, owner, and systems-admin experiences.
 - [x] Recreate the D1 business schema in Lovable Cloud with row access boundaries.
 - [x] Replace custom sessions with Lovable Cloud Auth and preserve the source identity mapping path.
 - [x] Preserve subscription state, M-Pesa payment modes, and the callback contract in the preview.
@@ -12,8 +12,8 @@
 
 ## Trust-first redesign
 
-- [ ] Rebuild the full Kaunta experience to match the supplied app's exact business flow and depth without removing capabilities.
-- [x] Preserve every current Kaunta capability while improving till speed, owner review, and legibility.
+- [ ] Rebuild the full MyKaunta experience to match the supplied app's exact business flow and depth without removing capabilities.
+- [x] Preserve every current MyKaunta capability while improving till speed, owner review, and legibility.
 - [x] Move the offline outbox to IndexedDB, request persistent storage, fix sync races, and show pending-sale status.
 - [ ] Rebuild offline support with the guarded PWA workflow; self-host fonts and keep preview registration disabled.
 - [ ] Add app-managed per-phone/IP staff PIN attempt limits, plus owner approvals, shift cash-up, audit, and M-Pesa reconciliation.

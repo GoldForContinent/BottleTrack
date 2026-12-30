@@ -40,15 +40,15 @@ const adminQuery = queryOptions({
 export const Route = createFileRoute("/_authenticated/admin")({
   head: () => ({
     meta: [
-      { title: "Kaunta Systems — Bar operator console" },
+      { title: "MyKaunta Systems — Bar operator console" },
       {
         name: "description",
-        content: "Manage Kaunta bar subscriptions, payments, and system announcements.",
+        content: "Manage MyKaunta bar subscriptions, payments, and system announcements.",
       },
-      { property: "og:title", content: "Kaunta Systems — Bar operator console" },
+      { property: "og:title", content: "MyKaunta Systems — Bar operator console" },
       {
         property: "og:description",
-        content: "Manage Kaunta bar subscriptions, payments, and system announcements.",
+        content: "Manage MyKaunta bar subscriptions, payments, and system announcements.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -206,7 +206,7 @@ function AdminPage() {
             <ShieldCheck size={20} />
           </span>
           <span>
-            <span className="brand-name">Kaunta Systems</span>
+            <span className="brand-name">MyKaunta Systems</span>
             <span className="brand-caption">Operator console</span>
           </span>
         </div>
@@ -563,7 +563,7 @@ function EmptyNote({ children }: { children: ReactNode }) {
 function AdminError({ message }: { message: string }) {
   return (
     <main className="page-shell py-14">
-      <p className="eyebrow">Kaunta Systems</p>
+      <p className="eyebrow">MyKaunta Systems</p>
       <h1 className="display-title">This console is restricted.</h1>
       <p className="lead-copy">
         {message.includes("administrator")

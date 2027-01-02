@@ -273,7 +273,9 @@ export const getDashboard = createServerFn({ method: "GET" })
       context.supabase
         .from("announcements")
         .select("*")
-        .is("bar_id", null)
+        // Global announcements remain public; targeted in-app announcements
+        // are visible only to members of the selected bar.
+        .or(`bar_id.is.null,bar_id.eq.${barId}`)
         .eq("active", true)
         .order("created_at", { ascending: false })
         .limit(1),
@@ -382,13 +384,24 @@ export const getDashboard = createServerFn({ method: "GET" })
 
 export const createBarAccount = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input) => z.object({ name: z.string().trim().min(1).max(60) }).parse(input))
+  .inputValidator((input) =>
+    z
+      .object({
+        name: z.string().trim().min(1).max(60),
+        phone: z.string().trim().min(7).max(24).optional(),
+      })
+      .parse(input),
+  )
   .handler(async ({ data, context }) => {
-    const { data: result, error } = await context.supabase.rpc("create_bar_account", {
-      p_name: data.name,
-    });
-    if (error) throw new Error(error.message);
-    return result;
+    // Older callers may omit phone; use the profile collected at signup.
+    // The database wrapper rejects a missing/invalid phone atomically.
+    const phone = data.phone || (await getProfile(context.supabase, context.userId)).phone;
+    return objectResult(
+      await callRpc(context.supabase, "create_bar_account_with_phone", {
+        p_name: data.name,
+        p_phone: phone,
+      }),
+    );
   });
 
 export const claimStaffAccount = createServerFn({ method: "POST" })
@@ -1791,7 +1804,16 @@ export const reviewManualPayment = createServerFn({ method: "POST" })
         paymentId: z.string().trim().min(1).max(100),
         action: z.enum(["approve", "reject"]),
         packageId: z.string().trim().min(1).max(20).optional(),
-        reason: z.string().max(300).default(""),
+        reason: z.string().trim().max(300).default(""),
+      })
+      .superRefine((value, context) => {
+        if (value.action === "reject" && !value.reason) {
+          context.addIssue({
+            code: "custom",
+            path: ["reason"],
+            message: "Enter a reason for rejecting this payment",
+          });
+        }
       })
       .parse(input),
   )
@@ -1816,50 +1838,31 @@ export const getAdminDashboard = createServerFn({ method: "GET" })
     if ((await getRole(context.supabase, context.userId)) !== "admin")
       throw new Error("Systems administrator access is required.");
     const supabaseAdmin = await adminClient();
-    const packagesRequest = callRpc(supabaseAdmin, "list_subscription_packages").catch(() => {
-      throw new Error("The systems dashboard package catalog could not be loaded.");
-    });
-    const [barsRes, subsRes, paymentsRes, salesRes, announcementsRes, packagesValue] =
-      await Promise.all([
-        supabaseAdmin.from("bars").select("*").order("created_at", { ascending: false }).limit(200),
-        supabaseAdmin.from("subscriptions").select("*"),
-        supabaseAdmin
-          .from("payments")
-          .select("*")
-          .order("created_at", { ascending: false })
-          .limit(100),
-        supabaseAdmin
-          .from("sales")
-          .select("price,pay,t,drink")
-          .gte("t", Date.now() - 24 * 60 * 60 * 1000)
-          .limit(5000),
-        supabaseAdmin
-          .from("announcements")
-          .select("*")
-          .is("bar_id", null)
-          .order("created_at", { ascending: false })
-          .limit(50),
-        packagesRequest,
-      ]);
-    if (
-      [
-        barsRes.error,
-        subsRes.error,
-        paymentsRes.error,
-        salesRes.error,
-        announcementsRes.error,
-      ].some(Boolean)
-    ) {
-      throw new Error("The systems dashboard could not be loaded.");
-    }
+    const [consoleValue, packagesValue] = await Promise.all([
+      callRpc(supabaseAdmin, "get_admin_console", { p_now: Date.now() }),
+      callRpc(supabaseAdmin, "list_subscription_packages"),
+    ]);
     return {
-      bars: barsRes.data ?? [],
-      subscriptions: subsRes.data ?? [],
-      payments: paymentsRes.data ?? [],
-      sales: salesRes.data ?? [],
-      announcements: announcementsRes.data ?? [],
+      ...objectResult(consoleValue),
       packages: packageList(packagesValue),
     };
+  });
+
+export const getAdminBar = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) => z.object({ barId: z.string().trim().min(1).max(100) }).parse(input))
+  .handler(async ({ data, context }) => {
+    if ((await getRole(context.supabase, context.userId)) !== "admin")
+      throw new Error("Systems administrator access is required.");
+    const supabaseAdmin = await adminClient();
+    const result = objectResult(
+      await callRpc(supabaseAdmin, "get_admin_bar_detail", {
+        p_bar_id: data.barId,
+        p_now: Date.now(),
+      }),
+    );
+    if (!result["bar"]) throw new Error("Bar not found.");
+    return result;
   });
 
 export const adminSetSubscription = createServerFn({ method: "POST" })
@@ -1867,9 +1870,19 @@ export const adminSetSubscription = createServerFn({ method: "POST" })
   .inputValidator((input) =>
     z
       .object({
-        barId: z.string(),
-        action: z.enum(["activate", "suspend", "renew"]),
+        barId: z.string().trim().min(1).max(100),
+        action: z.enum(["activate", "suspend", "renew", "add_days", "reactivate"]),
         days: z.number().int().min(1).max(3650).optional(),
+        reason: z.string().trim().max(500).optional(),
+      })
+      .superRefine((value, context) => {
+        if (["suspend", "reactivate", "add_days"].includes(value.action) && !value.reason) {
+          context.addIssue({
+            code: "custom",
+            path: ["reason"],
+            message: "Enter a reason for this subscription action",
+          });
+        }
       })
       .parse(input),
   )
@@ -1878,11 +1891,13 @@ export const adminSetSubscription = createServerFn({ method: "POST" })
       throw new Error("Systems administrator access is required.");
     const supabaseAdmin = await adminClient();
     return objectResult(
-      await callRpc(supabaseAdmin, "admin_set_subscription_server", {
+      await callRpc(supabaseAdmin, "admin_set_subscription_server_with_reason", {
         p_admin_id: context.userId,
         p_bar_id: data.barId,
         p_action: data.action,
         p_days: data.days ?? 30,
+        p_price_ksh: null,
+        p_reason: data.reason ?? "",
       }),
     );
   });
@@ -1913,6 +1928,186 @@ export const deleteAnnouncement = createServerFn({ method: "POST" })
       .eq("id", data.id)
       .is("bar_id", null);
     if (error) throw new Error(error.message);
+    return { ok: true };
+  });
+
+const adminMessageInput = z.object({
+  audience: z.enum(["all", "trial", "late", "quiet", "one"]),
+  barId: z.string().trim().max(100).optional(),
+  body: z.string().trim().min(1).max(500),
+});
+
+export const previewAdminMessage = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) => adminMessageInput.parse(input))
+  .handler(async ({ data, context }) => {
+    if ((await getRole(context.supabase, context.userId)) !== "admin")
+      throw new Error("Systems administrator access is required.");
+    const supabaseAdmin = await adminClient();
+    return objectResult(
+      await callRpc(supabaseAdmin, "admin_preview_message", {
+        p_admin_id: context.userId,
+        p_audience: data.audience,
+        p_bar_id: data.barId ?? null,
+        p_now: Date.now(),
+      }),
+    );
+  });
+
+export const sendAdminMessage = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) => adminMessageInput.parse(input))
+  .handler(async ({ data, context }) => {
+    if ((await getRole(context.supabase, context.userId)) !== "admin")
+      throw new Error("Systems administrator access is required.");
+    const supabaseAdmin = await adminClient();
+    return objectResult(
+      await callRpc(supabaseAdmin, "admin_send_message", {
+        p_admin_id: context.userId,
+        p_audience: data.audience,
+        p_bar_id: data.barId ?? null,
+        p_body: data.body,
+        p_now: Date.now(),
+      }),
+    );
+  });
+
+export const addAdminNote = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z
+      .object({
+        barId: z.string().trim().min(1).max(100),
+        body: z.string().trim().min(1).max(1000),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    if ((await getRole(context.supabase, context.userId)) !== "admin")
+      throw new Error("Systems administrator access is required.");
+    const supabaseAdmin = await adminClient();
+    return objectResult(
+      await callRpc(supabaseAdmin, "admin_add_note", {
+        p_admin_id: context.userId,
+        p_bar_id: data.barId,
+        p_body: data.body,
+      }),
+    );
+  });
+
+export const setAdminFollowUp = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z
+      .object({
+        barId: z.string().trim().min(1).max(100),
+        dueAt: z.number().int().positive(),
+        note: z.string().trim().max(500).default(""),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    if ((await getRole(context.supabase, context.userId)) !== "admin")
+      throw new Error("Systems administrator access is required.");
+    const supabaseAdmin = await adminClient();
+    return objectResult(
+      await callRpc(supabaseAdmin, "admin_set_follow_up", {
+        p_admin_id: context.userId,
+        p_bar_id: data.barId,
+        p_due_at: data.dueAt,
+        p_note: data.note,
+      }),
+    );
+  });
+
+export const dismissAdminTask = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z
+      .object({
+        action: z.enum(["done", "undo"]),
+        taskKey: z.string().trim().min(1).max(200),
+        barId: z.string().trim().min(1).max(100),
+        conditionKey: z.string().trim().min(1).max(200),
+        taskLabel: z.string().trim().max(160).default(""),
+        reason: z.string().trim().max(500).default(""),
+        note: z.string().trim().max(500).default(""),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    if ((await getRole(context.supabase, context.userId)) !== "admin")
+      throw new Error("Systems administrator access is required.");
+    const supabaseAdmin = await adminClient();
+    return objectResult(
+      await callRpc(supabaseAdmin, "admin_dismiss_task", {
+        p_admin_id: context.userId,
+        p_action: data.action,
+        p_task_key: data.taskKey,
+        p_bar_id: data.barId,
+        p_condition_key: data.conditionKey,
+        p_task_label: data.taskLabel,
+        p_reason: data.reason,
+        p_note: data.note,
+      }),
+    );
+  });
+
+export const resetAdminPassword = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z
+      .object({
+        barId: z.string().trim().min(1).max(100),
+        reason: z.string().trim().max(500).default(""),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    if ((await getRole(context.supabase, context.userId)) !== "admin")
+      throw new Error("Systems administrator access is required.");
+    const supabaseAdmin = await adminClient();
+    const { data: bar, error: barError } = await supabaseAdmin
+      .from("bars")
+      .select("owner_id")
+      .eq("id", data.barId)
+      .maybeSingle();
+    if (barError || !bar?.owner_id) throw new Error("Bar owner could not be found.");
+    const { data: owner, error: ownerError } = await supabaseAdmin
+      .from("profiles")
+      .select("email")
+      .eq("id", bar.owner_id)
+      .maybeSingle();
+    if (ownerError || !owner?.email)
+      throw new Error("Owner email is missing; cannot send a reset.");
+
+    let redirectTo: string | undefined;
+    try {
+      const { getRequest } = await import("@tanstack/react-start/server");
+      const request = getRequest();
+      if (request) redirectTo = new URL("/reset-password", request.url).toString();
+    } catch {
+      // The configured app URL below is the fallback for non-request callers.
+    }
+    if (!redirectTo && process.env["APP_URL"]) {
+      redirectTo = `${process.env["APP_URL"].replace(/\/+$/, "")}/reset-password`;
+    }
+    const { error: resetError } = await context.supabase.auth.resetPasswordForEmail(
+      owner.email,
+      redirectTo ? { redirectTo } : undefined,
+    );
+    // Auth email delivery is external to Postgres. Record the attempt and its
+    // result permanently rather than pretending the reset succeeded silently.
+    await callRpc(supabaseAdmin, "admin_log_action", {
+      p_admin_id: context.userId,
+      p_action: "password_reset",
+      p_entity_type: "bar",
+      p_entity_id: data.barId,
+      p_bar_id: data.barId,
+      p_reason: data.reason,
+      p_metadata: { email_sent: !resetError, error: resetError?.message ?? null },
+    });
+    if (resetError) throw new Error(resetError.message);
     return { ok: true };
   });
 

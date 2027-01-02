@@ -50,6 +50,7 @@ function HomePage() {
   const [staffPhone, setStaffPhone] = useState("");
   const [staffPasscode, setStaffPasscode] = useState("");
   const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -107,7 +108,7 @@ function HomePage() {
           email: email.trim(),
           password,
           options: {
-            data: { full_name: name.trim() },
+            data: { full_name: name.trim(), phone: phone.trim() },
             emailRedirectTo: `${window.location.origin}/app`,
           },
         });
@@ -290,6 +291,23 @@ function HomePage() {
                     required
                     maxLength={60}
                   />
+                </div>
+              )}
+              {mode === "signup" && (
+                <div className="form-field">
+                  <label htmlFor="owner-phone">Owner phone number</label>
+                  <Input
+                    id="owner-phone"
+                    type="tel"
+                    autoComplete="tel"
+                    value={phone}
+                    onChange={(event) => setPhone(event.target.value)}
+                    required
+                    placeholder="07xx xxx xxx"
+                  />
+                  <p className="field-help">
+                    We use this number for payment and support follow-ups.
+                  </p>
                 </div>
               )}
               {mode !== "staff" && (

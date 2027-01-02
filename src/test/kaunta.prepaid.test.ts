@@ -496,15 +496,21 @@ describe("prepaid subscriptions and payments", () => {
         status: string;
         trial_ends_at: number;
         current_period_end: number | null;
+        price_cents: number;
+        plan: string;
+        pay_mode: string;
         updated_at: number;
       }>(
-        "SELECT bar_id, status, trial_ends_at, current_period_end, updated_at FROM public.subscriptions WHERE bar_id = $1",
+        "SELECT bar_id, status, trial_ends_at, current_period_end, price_cents, plan, pay_mode, updated_at FROM public.subscriptions WHERE bar_id = $1",
         [barId],
       );
       expect(subscription.rows[0]).toMatchObject({
         bar_id: barId,
         status: "trial",
         current_period_end: null,
+        price_cents: 0,
+        plan: "small",
+        pay_mode: "manual",
       });
       const trial = subscription.rows[0];
       expect(trial).toBeDefined();

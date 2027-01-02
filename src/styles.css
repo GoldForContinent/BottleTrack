@@ -2679,3 +2679,341 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Stage 1 admin console: three tabs, touch targets, and phone-first cards. */
+.admin-workspace {
+  width: min(100% - 32px, 1260px);
+  padding-block: 24px 48px;
+}
+.admin-topbar-actions {
+  gap: 6px;
+}
+.admin-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 20px;
+  border: 1px solid var(--ledger-line);
+  border-radius: 10px;
+  background: var(--muted);
+  padding: 4px;
+}
+.admin-tabs button,
+.admin-filters button {
+  min-height: 42px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+}
+.admin-tabs button[aria-pressed="true"],
+.admin-filters button[aria-pressed="true"] {
+  background: var(--background);
+  color: var(--foreground);
+  box-shadow: var(--shadow-card);
+}
+.admin-notice {
+  margin-bottom: 12px;
+}
+.admin-undo-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+  border: 1px solid var(--positive);
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--positive) 9%, var(--card));
+  padding: 10px 12px;
+  font-size: 13px;
+}
+.admin-task-list,
+.admin-recent-list,
+.admin-payment-list,
+.admin-note-list {
+  display: grid;
+  gap: 12px;
+}
+.admin-task-card,
+.admin-bar-card {
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow:
+    var(--shadow-card),
+    inset 0 0 0 1px rgb(255 255 255 / 0.05);
+  padding: 16px;
+}
+.admin-task-heading,
+.admin-detail-header,
+.admin-recent-row,
+.admin-payment-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.admin-task-heading h3,
+.admin-detail-header h2 {
+  margin-top: 4px;
+  font-family: var(--font-display);
+  font-size: 21px;
+}
+.admin-task-kind {
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.admin-task-card > p {
+  margin-top: 8px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.admin-task-card > p.admin-task-owner {
+  color: var(--foreground);
+  font-size: 12px;
+}
+.admin-task-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 13px;
+}
+.admin-task-note {
+  min-height: 40px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+.admin-recent-row,
+.admin-payment-row {
+  border-bottom: 1px solid color-mix(in oklab, var(--ledger-line) 55%, transparent);
+  padding: 10px 2px;
+}
+.admin-recent-row:last-child,
+.admin-payment-row:last-child {
+  border-bottom: 0;
+}
+.admin-recent-row span,
+.admin-payment-row span,
+.admin-note-list article span {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.admin-recent-row p,
+.admin-payment-row p,
+.admin-note-list article p {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.admin-filters {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  margin-block: 12px;
+}
+.admin-table-wrap {
+  margin-top: 14px;
+  overflow-x: auto;
+}
+.admin-bar-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.admin-bar-table th,
+.admin-bar-table td {
+  border-bottom: 1px solid color-mix(in oklab, var(--ledger-line) 55%, transparent);
+  padding: 11px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+.admin-bar-table th {
+  color: var(--muted-foreground);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.admin-table-sub {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.admin-bar-cards {
+  display: none;
+  gap: 12px;
+  margin-top: 14px;
+}
+.admin-bar-facts,
+.admin-setup-grid,
+.admin-usage-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.admin-bar-facts {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.admin-bar-facts div,
+.admin-setup-item,
+.admin-usage-grid > div {
+  border-radius: 9px;
+  background: var(--muted);
+  padding: 11px;
+}
+.admin-bar-facts dt,
+.admin-usage-grid span,
+.admin-setup-item span {
+  color: var(--muted-foreground);
+  font-size: 11px;
+}
+.admin-bar-facts dd,
+.admin-usage-grid strong,
+.admin-setup-item strong {
+  display: block;
+  margin-top: 5px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.admin-setup-item span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.admin-setup-item.done span {
+  color: var(--positive);
+}
+.admin-detail > .button {
+  margin-bottom: 8px;
+}
+.admin-detail-header {
+  align-items: center;
+}
+.admin-detail-header p {
+  margin-top: 5px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.admin-note-list article {
+  border-radius: 9px;
+  background: var(--muted);
+  padding: 12px;
+}
+.admin-audit {
+  margin-top: 28px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.admin-audit summary {
+  cursor: pointer;
+  color: var(--foreground);
+  font-weight: 700;
+}
+.admin-audit p {
+  margin-top: 8px;
+  line-height: 1.5;
+}
+.admin-message-preview {
+  border-radius: 10px;
+  background: var(--muted);
+  padding: 14px;
+}
+.admin-message-preview h3 {
+  font-family: var(--font-display);
+  font-size: 18px;
+}
+.admin-message-bubble {
+  margin-block: 12px;
+  border-left: 3px solid var(--primary);
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.admin-dialog-footer {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.admin-business-placeholder {
+  max-width: 720px;
+}
+
+@media (max-width: 900px) {
+  .admin-setup-grid,
+  .admin-usage-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 700px) {
+  .admin-workspace {
+    width: min(100% - 24px, 1260px);
+    padding-block: 18px 94px;
+  }
+  .admin-topbar .brand-caption {
+    display: none;
+  }
+  .admin-topbar-actions {
+    gap: 3px;
+  }
+  .admin-topbar-actions > button:first-child {
+    padding-inline: 8px;
+  }
+  .admin-page-heading {
+    gap: 10px;
+  }
+  .admin-table-wrap {
+    display: none;
+  }
+  .admin-bar-cards {
+    display: grid;
+  }
+  .admin-filters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .admin-task-card,
+  .admin-bar-card {
+    padding: 14px;
+  }
+  .admin-task-actions {
+    align-items: stretch;
+  }
+  .admin-task-actions > .button,
+  .admin-task-actions > a {
+    flex: 1 1 42%;
+  }
+  .admin-recent-row,
+  .admin-payment-row {
+    flex-direction: column;
+  }
+  .admin-undo-banner {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .admin-dialog {
+    max-height: 92vh;
+    padding: 18px;
+  }
+}
+
+@media (max-width: 420px) {
+  .admin-topbar-actions > button:first-child span {
+    display: none;
+  }
+  .admin-setup-grid,
+  .admin-usage-grid {
+    grid-template-columns: 1fr;
+  }
+  .admin-task-actions > .button,
+  .admin-task-actions > a {
+    flex-basis: 100%;
+  }
+}

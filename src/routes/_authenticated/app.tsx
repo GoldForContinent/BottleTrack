@@ -106,6 +106,7 @@ import { StockView } from "@/components/screens/stock";
 import { DebtsView } from "@/components/screens/debts";
 import { HistoryView } from "@/components/screens/history";
 import { OwnerDesk } from "@/components/screens/owner-desk";
+import { AdminMessagesControl } from "@/components/screens/admin-messages";
 
 const dashboardQuery = queryOptions({
   queryKey: ["kaunta", "dashboard"],
@@ -406,11 +407,11 @@ function AppPage() {
     await queryClient.invalidateQueries({ queryKey: ["kaunta", "dashboard"] });
   };
 
-  async function makeBar(name: string) {
+  async function makeBar(name: string, phone: string) {
     setBusy(true);
     setNotice("");
     try {
-      await createBarFn({ data: { name } });
+      await createBarFn({ data: { name, phone } });
       await refresh();
       setNotice(
         "Your bar is ready with a free 7-day trial. Payments open when the trial ends.",
@@ -630,25 +631,44 @@ function AppPage() {
 
   if (data.role === "admin") {
     return (
-      <main className="page-shell app-workspace app-workspace-single">
-        <section className="section-block">
-          <p className="eyebrow">MyKaunta Systems</p>
-          <h1 className="display-title">Operator access</h1>
-          <p className="lead-copy">This account manages every bar in the systems console.</p>
-          <div className="button-row mt-6">
-            <Button asChild>
-              <Link to="/admin">
-                Open systems console
-                <ArrowRight size={16} />
-              </Link>
-            </Button>
-            <Button variant="outline" onClick={logout}>
-              <LogOut size={15} />
-              Sign out
+      <div className="app-frame admin-frame">
+        <header className="app-topbar admin-topbar">
+          <div className="brand-lockup">
+            <span className="brand-stamp">
+              <ShieldCheck size={20} />
+            </span>
+            <span>
+              <span className="brand-name">MyKaunta Systems</span>
+              <span className="brand-caption">Operator access</span>
+            </span>
+          </div>
+          <div className="button-row admin-topbar-actions">
+            <AdminMessagesControl />
+            <Button variant="ghost" size="icon" aria-label="Sign out" onClick={() => void logout()}>
+              <LogOut size={16} />
             </Button>
           </div>
-        </section>
-      </main>
+        </header>
+        <main className="page-shell admin-workspace">
+          <section className="section-block section-first">
+            <p className="eyebrow">MyKaunta Systems</p>
+            <h1 className="display-title">Operator access</h1>
+            <p className="lead-copy">This account manages every bar in the systems console.</p>
+            <div className="button-row mt-6">
+              <Button asChild>
+                <Link to="/admin">
+                  Open systems console
+                  <ArrowRight size={16} />
+                </Link>
+              </Button>
+              <Button variant="outline" onClick={() => void logout()}>
+                <LogOut size={15} />
+                Sign out
+              </Button>
+            </div>
+          </section>
+        </main>
+      </div>
     );
   }
 
@@ -656,6 +676,7 @@ function AppPage() {
     return (
       <SetupAccount
         profileName={data.profile.full_name}
+        profilePhone={data.profile.phone}
         busy={busy}
         notice={notice}
         noticeKind={noticeKind}
@@ -1560,6 +1581,7 @@ function AppPage() {
 
 function SetupAccount({
   profileName,
+  profilePhone,
   busy,
   notice,
   noticeKind,
@@ -1567,14 +1589,16 @@ function SetupAccount({
   onJoinBar,
 }: {
   profileName: string;
+  profilePhone: string;
   busy: boolean;
   notice: string;
   noticeKind: NoticeKind;
-  onMakeBar: (name: string) => Promise<void>;
+  onMakeBar: (name: string, phone: string) => Promise<void>;
   onJoinBar: (code: string, name: string, phone: string) => Promise<void>;
 }) {
   const [tab, setTab] = useState<"owner" | "staff">("owner");
   const [name, setName] = useState(profileName);
+  const [ownerPhone, setOwnerPhone] = useState(profilePhone);
   const [code, setCode] = useState("");
   const [phone, setPhone] = useState("");
   return (
@@ -1605,7 +1629,7 @@ function SetupAccount({
               className="form-fields"
               onSubmit={(event) => {
                 event.preventDefault();
-                void onMakeBar(name);
+                void onMakeBar(name, ownerPhone);
               }}
             >
               <Field label="Bar name">
@@ -1616,8 +1640,19 @@ function SetupAccount({
                   maxLength={60}
                 />
               </Field>
+              <Field label="Owner phone number">
+                <Input
+                  type="tel"
+                  autoComplete="tel"
+                  value={ownerPhone}
+                  onChange={(event) => setOwnerPhone(event.target.value)}
+                  required
+                  placeholder="07xx xxx xxx"
+                />
+              </Field>
               <p className="field-help">
                 Your new bar includes a free 7-day trial. Choose a prepaid package after the trial.
+                Your phone is used for payment and support follow-ups.
               </p>
               {notice && (
                 <p
